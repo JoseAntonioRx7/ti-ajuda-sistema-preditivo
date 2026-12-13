@@ -13,6 +13,10 @@ from collections.abc import Iterator
 
 # Precisa acontecer antes de qualquer import de `app`, pois as configurações são cacheadas.
 os.environ["TIAJUDA_ENVIRONMENT"] = "test"
+os.environ["TIAJUDA_JWT_SECRET_KEY"] = "chave-exclusiva-para-testes-com-mais-de-32-caracteres"
+# O TestClient usa http://; cookies Secure não seriam enviados de volta.
+os.environ["TIAJUDA_REFRESH_COOKIE_SECURE"] = "false"
+os.environ["TIAJUDA_ALLOW_PUBLIC_SIGNUP"] = "false"
 os.environ["TIAJUDA_DATABASE_URL"] = os.environ.get(
     "TIAJUDA_TEST_DATABASE_URL",
     "postgresql+psycopg://tiajuda:tiajuda@localhost:5432/tiajuda_test",

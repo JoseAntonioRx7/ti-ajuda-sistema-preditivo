@@ -10,7 +10,14 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
-from app.modules.companies.models import BusinessSegment, BusinessSize, Company
+from app.core.security import hash_password
+from app.modules.companies.models import (
+    BusinessSegment,
+    BusinessSize,
+    Company,
+    CompanyMembership,
+    MembershipRole,
+)
 from app.modules.financial.models import (
     AccountPayable,
     CashAccount,
@@ -22,16 +29,37 @@ from app.modules.financial.models import (
 )
 from app.modules.users.models import User
 
+DEFAULT_PASSWORD = "senha-ficticia-123"
 
-def make_user(session: Session, email: str | None = None) -> User:
+
+def make_user(
+    session: Session,
+    email: str | None = None,
+    *,
+    password: str | None = None,
+    is_platform_admin: bool = False,
+    is_active: bool = True,
+) -> User:
+    """Sem `password`, grava um hash inválido (rápido) — use quando não houver login."""
     user = User(
-        email=email or f"usuario.{uuid.uuid4().hex[:8]}@exemplo.test",
-        password_hash="hash-ficticio",
+        email=email or f"usuario.{uuid.uuid4().hex[:8]}@tientrega-teste.com.br",
+        password_hash=hash_password(password) if password else "hash-ficticio",
         full_name="Usuário Fictício",
+        is_platform_admin=is_platform_admin,
+        is_active=is_active,
     )
     session.add(user)
     session.flush()
     return user
+
+
+def add_member(
+    session: Session, company: Company, user: User, role: MembershipRole
+) -> CompanyMembership:
+    membership = CompanyMembership(company_id=company.id, user_id=user.id, role=role)
+    session.add(membership)
+    session.flush()
+    return membership
 
 
 def make_company(session: Session, name: str = "Empresa Fictícia") -> Company:

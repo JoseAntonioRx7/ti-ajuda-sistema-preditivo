@@ -7,7 +7,7 @@ iniciar em `production` com configurações inseguras.
 from enum import StrEnum
 from functools import lru_cache
 
-from pydantic import Field, PostgresDsn, model_validator
+from pydantic import Field, PostgresDsn, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,6 +40,27 @@ class Settings(BaseSettings):
 
     cors_allowed_origins: list[str] = Field(default_factory=list)
 
+    # --- Autenticação -----------------------------------------------------------------
+    jwt_secret_key: SecretStr = Field(
+        min_length=32,
+        description="Chave HMAC dos tokens de acesso. Obrigatória; gere com "
+        "`python -c 'import secrets; print(secrets.token_urlsafe(48))'`.",
+    )
+    jwt_algorithm: str = "HS256"
+    jwt_issuer: str = "tiajuda"
+    jwt_audience: str = "tiajuda-api"
+    access_token_ttl_minutes: int = Field(default=15, ge=1, le=60)
+    refresh_token_ttl_days: int = Field(default=14, ge=1, le=90)
+    refresh_cookie_name: str = "tiajuda_refresh"
+    refresh_cookie_secure: bool = True
+
+    # Fase interna (TIentrega): cadastro aberto desligado. Contas são criadas por um
+    # administrador da plataforma. Ligar apenas na abertura comercial.
+    allow_public_signup: bool = False
+
+    login_max_failed_attempts: int = Field(default=5, ge=1)
+    login_lockout_minutes: int = Field(default=15, ge=1)
+
     @model_validator(mode="after")
     def _validate_production(self) -> "Settings":
         if self.environment is Environment.PRODUCTION:
@@ -47,6 +68,10 @@ class Settings(BaseSettings):
                 raise ValueError("Credenciais padrão do banco não podem ser usadas em produção.")
             if self.database_echo:
                 raise ValueError("database_echo expõe dados em log e é proibido em produção.")
+            if not self.refresh_cookie_secure:
+                raise ValueError("O cookie de sessão deve ser Secure (HTTPS) em produção.")
+            if "troque" in self.jwt_secret_key.get_secret_value().lower():
+                raise ValueError("Defina uma chave JWT real; o valor de exemplo foi mantido.")
         return self
 
     @property

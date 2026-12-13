@@ -1,6 +1,6 @@
 # TIajuda — Arquitetura, modelo de dados e plano de implementação
 
-> Documento vivo. Versão 0.1 — Etapa 1 (Fundação).
+> Documento vivo. Versão 0.2 — Etapas 1 (Fundação) e 2 (Autenticação, empresas e permissões).
 > Projeto: TIajuda — uma iniciativa da TIentrega.
 
 ---
@@ -103,7 +103,7 @@ modules/<modulo>/
   router.py      # endpoints; só traduz HTTP ↔ serviço
 ```
 
-Arquivos só são criados quando houver conteúdo. Na Etapa 1 existem apenas `models.py`.
+Arquivos só são criados quando houver conteúdo. Módulos sem endpoints ainda (ex.: `financial`) têm apenas `models.py`.
 
 ---
 
@@ -270,8 +270,8 @@ Resultado: é fisicamente impossível gravar um lançamento da empresa A apontan
 | Camada | Etapa | Mecanismo |
 |---|---|---|
 | Banco | 1 ✅ | FKs compostas + `company_id NOT NULL` |
-| Aplicação | 2 | Dependência `get_company_context` valida a participação (`CompanyMembership`) e o papel em **toda** rota `/companies/{company_id}/...`; repositórios exigem `company_id` como parâmetro obrigatório |
-| Testes | 2–3 | Suíte de isolamento: usuário de A tenta ler/alterar/excluir recursos de B em todos os endpoints |
+| Aplicação | 2 ✅ | Dependência `get_company_context` valida a participação (`CompanyMembership`) e o papel em **toda** rota `/companies/{company_id}/...`; repositórios exigem `company_id` como parâmetro obrigatório |
+| Testes | 2 ✅ | Suíte de isolamento que **descobre automaticamente** toda rota com `{company_id}` (via OpenAPI) e exige 404 para quem não participa da empresa e 401 para anônimos |
 | Defesa adicional | avaliar | Row-Level Security do PostgreSQL, se a superfície de API crescer |
 
 ### 4.4 Por que as tabelas analíticas não entram agora
@@ -298,21 +298,28 @@ tiajuda/
     ├── alembic/
     │   ├── env.py
     │   └── versions/
-    │       └── 0001_initial_schema.py
+    │       ├── 0001_initial_schema.py
+    │       └── 0002_authentication_and_platform_roles.py
     ├── app/
     │   ├── main.py             # create_app()
+    │   ├── cli.py              # create-admin
     │   ├── core/
     │   │   ├── config.py       # Settings (variáveis de ambiente)
     │   │   ├── database.py     # engine, sessões, dependência get_db
-    │   │   ├── errors.py       # tratamento seguro de erros
+    │   │   ├── errors.py       # exceções → respostas HTTP
+    │   │   ├── exceptions.py   # exceções de domínio
+    │   │   ├── security.py     # senhas, JWT, tokens de renovação
+    │   │   ├── br_documents.py # CPF/CNPJ (inclusive alfanumérico)
+    │   │   ├── request_context.py  # X-Request-ID
     │   │   └── logging.py
     │   ├── db/
     │   │   ├── base.py         # Base, convenção de nomes, mixins, tipo Money
     │   │   └── registry.py     # importa todos os models (Alembic)
     │   └── modules/
     │       ├── health/         # /health e /health/ready
+    │       ├── authentication/ # login, sessões, cookies, dependências de auth
     │       ├── users/
-    │       ├── companies/
+    │       ├── companies/      # + permissions.py e dependencies.py (contexto de empresa)
     │       ├── financial/
     │       └── audit/
     └── tests/
@@ -331,7 +338,7 @@ Módulos futuros (`authentication`, `indicators`, `analytics`, `predictive_engin
 
 ## 6. Dependências
 
-**Etapa 1 (instaladas agora)**
+**Em uso**
 
 | Pacote | Uso |
 |---|---|
@@ -339,6 +346,9 @@ Módulos futuros (`authentication`, `indicators`, `analytics`, `predictive_engin
 | pydantic-settings | configuração tipada via variáveis de ambiente |
 | sqlalchemy 2.x, psycopg 3 | ORM e driver PostgreSQL |
 | alembic | migrações |
+| pwdlib[argon2] | hash de senhas (argon2id); preferido ao passlib, sem manutenção ativa — *Etapa 2* |
+| PyJWT | tokens de acesso — *Etapa 2* |
+| email-validator | validação de e-mail nos schemas — *Etapa 2* |
 | pytest, httpx2 | testes (httpx2 é o cliente exigido pelo `TestClient` do Starlette atual) |
 | ruff, mypy | lint e checagem de tipos |
 
@@ -346,8 +356,6 @@ Módulos futuros (`authentication`, `indicators`, `analytics`, `predictive_engin
 
 | Etapa | Pacote | Motivo |
 |---|---|---|
-| 2 | pwdlib[argon2] | hash de senhas (argon2id); preferido ao passlib, que está sem manutenção ativa |
-| 2 | PyJWT | tokens de acesso |
 | 4 | pandas, numpy | séries e agregações dos indicadores |
 | 5 | statsmodels | suavização exponencial, intervalos de previsão |
 | 5+ | scikit-learn | só se um modelo de ML superar os baselines no backtesting |
@@ -394,4 +402,72 @@ Pontos em que o plano original pode ser melhorado:
 
 **Status:** ✅ concluída — 29 testes passando contra PostgreSQL 16, `ruff` e `mypy --strict` sem erros.
 
-**Próxima etapa (2):** cadastro e autenticação (argon2 + JWT com refresh token rotativo), CRUD de empresas, dependência de contexto de empresa com verificação de papel e a primeira suíte de testes de isolamento via API.
+---
+
+## 10. Etapa 2 — Autenticação, empresas e permissões
+
+**Status:** ✅ concluída — 115 testes passando contra PostgreSQL 16, `ruff` e `mypy --strict` sem erros.
+
+### 10.1 Contexto: fase interna antes da comercial
+
+A TIajuda será usada primeiro **internamente pela TIentrega**, e só depois aberta ao mercado. O código já nasce multiempresa (a mesma base serve às duas fases), mas o comportamento muda por configuração, sem reescrita:
+
+| Aspecto | Fase interna (agora) | Abertura comercial |
+|---|---|---|
+| Criação de contas | Apenas administradores da plataforma (`POST /users` ou CLI) | `TIAJUDA_ALLOW_PUBLIC_SIGNUP=true` libera `POST /auth/register` |
+| Vínculo a empresas | Por e-mail de conta já existente | Convites por e-mail (etapa futura) |
+| Acesso da equipe TIentrega aos dados | Só com vínculo explícito à empresa | Idem — nunca implícito |
+
+**Decisão importante:** ser administrador da plataforma **não** dá acesso aos dados financeiros das empresas. Na fase comercial, os clientes vão confiar dados sensíveis à TIentrega; o acesso de suporte precisa ser explícito, auditável e consentido (LGPD, menor privilégio). Isso foi decidido agora porque mudar depois exigiria rever todas as rotas.
+
+### 10.2 Autenticação
+
+| Item | Decisão | Por quê |
+|---|---|---|
+| Senhas | argon2id (pwdlib), 10–128 caracteres, sem regras de composição; recusa senha igual ao e-mail ou repetitiva | Recomendação NIST SP 800-63B: comprimento protege mais que regras que geram senhas previsíveis. Limite superior evita abuso de CPU |
+| Token de acesso | JWT HS256, 15 min, com `iss`, `aud`, `type` e `ver` (versão de credenciais) | Curto para limitar dano em caso de vazamento. `ver` invalida na hora todos os tokens após troca de senha ou desativação |
+| Token de renovação | Valor opaco aleatório, armazenado só como SHA-256, **rotacionado a cada uso** | Precisa ser revogável. Reuso de token já rotacionado = cópia roubada → a família inteira é revogada e o evento é auditado |
+| Entrega ao frontend | Acesso no corpo (guardar em memória); renovação em cookie `HttpOnly`, `SameSite=Strict`, `Path=/api/v1/auth`, `Secure` em produção | Inacessível a JavaScript (XSS) e não enviado por outros sites (CSRF) |
+| Força bruta | Bloqueio temporário após 5 falhas (configurável); mensagem de erro única | Não revela se o e-mail existe nem se a conta está bloqueada. Tempo de resposta igualado para e-mail inexistente |
+| Usuário a cada requisição | Recarregado do banco | Desativação vale imediatamente |
+
+Limitação conhecida: o bloqueio por conta não substitui limitação de taxa por IP. Esta fica no proxy reverso (Nginx/Cloudflare) no deploy, onde é mais eficiente.
+
+### 10.3 Papéis por empresa
+
+| Ação | viewer | member | admin | owner |
+|---|:-:|:-:|:-:|:-:|
+| Ver empresa e membros | ✓ | ✓ | ✓ | ✓ |
+| Registrar movimentações (Etapa 3) | | ✓ | ✓ | ✓ |
+| Editar dados da empresa | | | ✓ | ✓ |
+| Adicionar/alterar/remover member e viewer | | | ✓ | ✓ |
+| Gerenciar admins e owners | | | | ✓ |
+
+A empresa nunca fica sem owner (verificado com bloqueio de linhas, seguro contra operações simultâneas). Qualquer membro pode sair, exceto o último owner.
+
+### 10.4 Outras entregas
+
+- **CNPJ alfanumérico.** Desde julho de 2026 a Receita Federal emite CNPJs com letras nas 12 primeiras posições. A restrição da Etapa 1 (só dígitos) recusaria esses clientes; a migração `0002` corrige o banco, e `app/core/br_documents.py` valida os dígitos verificadores de CPF, CNPJ numérico e alfanumérico (módulo 11 com valor ASCII − 48).
+- **Exceções de domínio** (`app/core/exceptions.py`): serviços não conhecem HTTP; respostas de erro têm `detail` e `code` estáveis para o frontend.
+- **`X-Request-ID`** em toda resposta, gravado na auditoria e usado como código de erro 500.
+- **Auditoria** de login (sucesso e falha, com motivo), logout, troca de senha, reuso de token, criação/edição de empresa e mudanças de membros — na mesma transação da operação.
+- **CLI** `python -m app.cli create-admin` para criar o primeiro administrador.
+- **CI** no GitHub Actions: lint, tipos e testes com PostgreSQL 16 a cada push e pull request.
+- Bug encontrado no teste manual e corrigido com teste de regressão: um ponto de entrada que não importasse todos os models (o CLI) falhava ao resolver chaves estrangeiras. Agora `core/database.py` registra todos os models.
+
+### 10.5 Endpoints
+
+| Método | Rota | Acesso |
+|---|---|---|
+| POST | `/api/v1/auth/register` | Público, se habilitado |
+| POST | `/api/v1/auth/login` · `/refresh` · `/logout` | Público (refresh/logout usam o cookie) |
+| GET/PATCH | `/api/v1/users/me` | Autenticado |
+| POST | `/api/v1/users/me/password` | Autenticado (encerra todas as sessões) |
+| POST | `/api/v1/users` | Administrador da plataforma |
+| PATCH | `/api/v1/users/{user_id}/status` | Administrador da plataforma |
+| POST/GET | `/api/v1/companies` | Autenticado (lista só as próprias) |
+| GET/PATCH | `/api/v1/companies/{company_id}` | Membro / admin+ |
+| GET/POST | `/api/v1/companies/{company_id}/members` | Membro / admin+ |
+| PATCH/DELETE | `/api/v1/companies/{company_id}/members/{membership_id}` | Conforme §10.3 |
+
+**Próxima etapa (3):** módulo financeiro — contas de caixa, categorias (com conjunto inicial por segmento), receitas e despesas, contas a pagar/receber com liquidação que gera o lançamento vinculado, e dívidas.
