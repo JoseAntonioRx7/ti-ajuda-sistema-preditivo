@@ -1,6 +1,6 @@
 # TIajuda — Arquitetura, modelo de dados e plano de implementação
 
-> Documento vivo. Versão 0.2 — Etapas 1 (Fundação) e 2 (Autenticação, empresas e permissões).
+> Documento vivo. Versão 0.4 — Etapas 1 (Fundação), 2 (Autenticação, empresas e permissões), 3 (Módulo financeiro) e 4 (Indicadores, qualidade dos dados e alertas).
 > Projeto: TIajuda — uma iniciativa da TIentrega.
 
 ---
@@ -134,13 +134,11 @@ erDiagram
     ACCOUNT_RECEIVABLE ||--o{ FINANCIAL_TRANSACTION : "liquidada por"
     DEBT ||--o{ ACCOUNT_PAYABLE : "parcelas"
 
-    COMPANY ||--o{ FINANCIAL_INDICATOR : "Etapa 4"
-    COMPANY ||--o{ RISK_ALERT : "Etapa 4"
+    COMPANY ||--o| FINANCIAL_PARAMETERS : "parâmetros (Etapa 4)"
     COMPANY ||--o{ FORECAST : "Etapa 5"
     COMPANY ||--o{ FINANCIAL_DIAGNOSIS : "Etapa 6"
     FINANCIAL_DIAGNOSIS ||--o{ RECOMMENDATION : "gera"
     RECOMMENDATION ||--o{ ACTION_PLAN : "acompanhada por"
-    RISK_ALERT }o--o{ RECOMMENDATION : "fundamenta"
 
     USER {
         uuid id PK
@@ -182,6 +180,14 @@ erDiagram
         uuid parent_id FK "mesma empresa"
         string name
         string kind "income, expense"
+        string cost_behavior "fixed, variable (só despesa operacional)"
+        string activity "operating, investing, financing, owner"
+    }
+    FINANCIAL_PARAMETERS {
+        uuid company_id PK
+        int min_cash_reserve_days "opcional"
+        numeric target_operating_margin "opcional"
+        numeric max_debt_service_ratio "opcional"
     }
     FINANCIAL_TRANSACTION {
         uuid id PK
@@ -276,7 +282,9 @@ Resultado: é fisicamente impossível gravar um lançamento da empresa A apontan
 
 ### 4.4 Por que as tabelas analíticas não entram agora
 
-`FinancialIndicator`, `RiskAlert`, `Forecast`, `FinancialDiagnosis`, `Recommendation` e `ActionPlan` dependem de decisões que só serão tomadas nas Etapas 4–6 (granularidade dos indicadores, formato das evidências, como versionar modelos preditivos). Migrá-las agora geraria migrações de correção logo em seguida. O diagrama acima garante que elas se encaixam no modelo; a criação acontece quando seus serviços existirem.
+**Atualização da Etapa 4:** indicadores e alertas **não são gravados**; são calculados a cada consulta (ver §12.6). `FinancialIndicator` e `RiskAlert` saíram do diagrama.
+
+`Forecast`, `FinancialDiagnosis`, `Recommendation` e `ActionPlan` dependem de decisões que só serão tomadas nas Etapas 4–6 (granularidade dos indicadores, formato das evidências, como versionar modelos preditivos). Migrá-las agora geraria migrações de correção logo em seguida. O diagrama acima garante que elas se encaixam no modelo; a criação acontece quando seus serviços existirem.
 
 Antecipando a Etapa 5: `Forecast` terá cabeçalho (modelo, versão, período histórico usado, premissas, métricas de backtesting) e uma tabela filha `ForecastPoint` (data, valor estimado, limite inferior, limite superior) — o que permite comparar previsão × realizado depois.
 
@@ -300,7 +308,8 @@ tiajuda/
     │   └── versions/
     │       ├── 0001_initial_schema.py
     │       ├── 0002_authentication_and_platform_roles.py
-    │       └── 0003_financial_core.py
+    │       ├── 0003_financial_core.py
+    │       └── 0004_analytics.py
     ├── app/
     │   ├── main.py             # create_app()
     │   ├── cli.py              # create-admin
@@ -327,6 +336,13 @@ tiajuda/
     │       │   ├── common.py              # "hoje" no fuso da empresa, auditoria
     │       │   ├── services/              # accounts, categories, transactions, titles, debts
     │       │   └── routers/               # idem + presenters.py
+    │       ├── analytics/                 # Etapa 4 (lê financial; financial não lê daqui)
+    │       │   ├── models.py              # parâmetros da empresa
+    │       │   ├── periods.py · facts.py  # período e fatos agregados (puros)
+    │       │   ├── data.py                # consultas agregadas (único acesso ao banco)
+    │       │   ├── catalog.py             # nome, fórmula e limitação de cada indicador
+    │       │   ├── indicators.py · quality.py · alerts.py  # cálculos puros
+    │       │   └── service.py · schemas.py · router.py
     │       └── audit/
     └── tests/
         ├── conftest.py
@@ -338,7 +354,7 @@ tiajuda/
         └── test_config.py
 ```
 
-Módulos futuros (`indicators`, `analytics`, `predictive_engine`, `recommendations`, `ai`, `reports`) entram na etapa em que tiverem código. Pastas vazias não comunicam arquitetura; código comunica.
+Módulos futuros (`predictive_engine`, `recommendations`, `ai`, `reports`) entram na etapa em que tiverem código. Pastas vazias não comunicam arquitetura; código comunica.
 
 ---
 
@@ -362,7 +378,7 @@ Módulos futuros (`indicators`, `analytics`, `predictive_engine`, `recommendatio
 
 | Etapa | Pacote | Motivo |
 |---|---|---|
-| 4 | pandas, numpy | séries e agregações dos indicadores |
+| 5 | pandas, numpy | séries temporais. **Não entraram na Etapa 4:** as agregações são `GROUP BY` no PostgreSQL e a aritmética é `Decimal`; pandas converteria dinheiro para float sem ganho para somas por grupo |
 | 5 | statsmodels | suavização exponencial, intervalos de previsão |
 | 5+ | scikit-learn | só se um modelo de ML superar os baselines no backtesting |
 | 6 | SDK do provedor de LLM | atrás de um adaptador `LLMProvider` |
@@ -382,7 +398,9 @@ Módulos futuros (`indicators`, `analytics`, `predictive_engine`, `recommendatio
 | 6 | Usuário interpretar "resultado simplificado" como lucro | Decisões erradas | Nome, descrição e limitação explícitos em cada indicador (exigência da Etapa 4) |
 | 7 | Escopo amplo para um time pequeno | Atraso, dispersão | Entregas por etapa com testes; módulos criados sob demanda |
 | 8 | Autogenerate do Alembic ignora CHECK constraints | Regra de negócio criada no model mas ausente no banco | `test_check_constraints_match_models` compara as CHECKs dos models com as do banco. Aconteceu de fato nas migrações 0002 e 0003 |
-| 9 | Parcelas de dívida misturam amortização e juros | Indicadores tratarem pagamento de principal como despesa operacional | Na Etapa 4, lançamentos ligados a parcelas (`payable.debt_id`) entram como fluxo de financiamento, não como despesa operacional |
+| 9 | Parcelas de dívida misturam amortização e juros | Indicadores tratarem pagamento de principal como despesa operacional | ✅ Etapa 4: parcelas (`payable.debt_id`) entram sempre como dívida, nunca como despesa operacional. Os juros embutidos ficam junto (limitação declarada no indicador) |
+| 10 | Limites do portão de qualidade são escolhas de produto (30 dias, 15 dias, 20%) | Bloquear indicador útil ou liberar indicador ruim | Constantes nomeadas em `analytics/quality.py`, a revisar com o uso interno; cada bloqueio diz o motivo |
+| 11 | Natureza da categoria (operacional, dívida, sócios, investimento) depende do usuário | Empréstimo lançado em "Vendas" volta a inflar o faturamento | Categorias sugeridas já vêm classificadas; a interface (Etapa 7) deve mostrar a natureza ao escolher a categoria |
 
 ---
 
@@ -561,10 +579,148 @@ Dinheiro trafega como texto com duas casas (`"1500.00"`), nunca como número de 
 - **Recorrências** (aluguel todo mês): resolvível hoje cadastrando os títulos. Automatizar exige um job agendado, que ainda não existe.
 - **Anexos** (comprovantes): exige armazenamento de arquivos.
 
-### 11.7 Próxima etapa (4): indicadores e parâmetros da empresa
+### 11.7 Proposta original da Etapa 4
 
-Proposta, a validar antes de implementar:
+Implementada na §12, com os ajustes descritos em §12.1. Texto original:
 
 1. **Parâmetros da empresa** (tabela `company_financial_settings`): reserva mínima de caixa desejada (em dias de despesa ou valor), meta de margem, limite aceitável de comprometimento com dívidas, dia de fechamento do mês. São esses parâmetros que tornam a sugestão **pessoal**: o mesmo número é alerta para uma empresa e normal para outra.
 2. **Indicadores** como funções puras sobre os dados desta etapa: saldo total, entradas/saídas por período e categoria, resultado de caixa (com a ressalva de que não é lucro contábil), margem de contribuição e ponto de equilíbrio (via `cost_behavior`), prazo médio de recebimento e pagamento, inadimplência, comprometimento com dívidas, dias de caixa. Cada indicador sai com fórmula, período, cobertura dos dados e limitações.
 3. **Portão de qualidade de dados:** meses sem lançamentos, categorias "Outras" com peso excessivo, contas sem saldo inicial confiável. O sistema aponta o problema em vez de calcular sobre dado ruim.
+
+---
+
+## 12. Etapa 4 — Indicadores, qualidade dos dados e alertas
+
+**Status:** ✅ concluída. Resultado das verificações:
+- 338 testes passando contra PostgreSQL 16; `ruff` e `mypy --strict` sem erros.
+- Os números dos testes foram conferidos à mão; a conta está escrita no próprio teste.
+- Teste de mutação: foram quebradas de propósito 5 regras (filtro por empresa, exclusão de transferências, parcela como dívida, limite de 20% e portão de qualidade). A suíte falhou em todas.
+- Teste de ponta a ponta com a API no ar: padaria fictícia com as categorias sugeridas, três meses de lançamentos, parâmetros e alertas. Números conferidos à mão.
+
+### 12.1 O que mudou em relação à proposta (§11.7)
+
+| Proposta | Decisão | Motivo |
+|---|---|---|
+| — | **Natureza do fluxo na categoria** (`activity`: `operating`, `investing`, `financing`, `owner`) | Lacuna da Etapa 3: não havia como lançar empréstimo recebido, aporte, retirada ou compra de equipamento sem cair em receita ou despesa operacional. Um empréstimo de R$ 10 mil em "Outras receitas" inflaria faturamento e margem e esconderia a dívida. A divisão segue a DFC (demonstração dos fluxos de caixa), com **sócios** à parte (ver abaixo) |
+| Financiamento único (DFC) | `financing` (dívidas) separado de `owner` (aportes e retiradas) | Retirada do sócio não é dívida e não pode entrar no "comprometimento com dívidas". E "retirar mais do que o negócio gera" é um dos problemas mais comuns do microempreendedor, por isso virou um alerta próprio |
+| Reserva mínima "em dias ou valor" | Só em **dias** de saídas | Dias acompanham o tamanho do negócio. A API devolve o equivalente em reais no alerta ("faltam R$ X") |
+| Dia de fechamento do mês | **Removido** | Não há indicador que dependa dele hoje. Mudaria todas as agregações mensais sem ganho demonstrado |
+| pandas/numpy | **Não usados** | Ver §6. Reavaliar na Etapa 5 |
+| Tabelas `FinancialIndicator` e `RiskAlert` | **Calculados sob demanda** | Ver §12.6 |
+
+### 12.2 Classificação dos lançamentos
+
+| Lançamento | Entra como |
+|---|---|
+| Transferência entre contas (`transfer_id`) | Nada. Só move dinheiro de lugar |
+| Liquidação de parcela de dívida (`payable.debt_id`) | `financing` (saída), **qualquer que seja a categoria** |
+| Categoria `operating` | Receita ou despesa operacional. Despesa: fixa, variável ou "não classificada" |
+| Categoria `investing` / `financing` / `owner` | Fora do resultado operacional |
+| Liquidação de título sem categoria | Operacional, "não classificada" |
+
+Fixo/variável só vale para despesa operacional (o banco garante com `ck_financial_categories_cost_behavior_operating_only`). Pró-labore é custo operacional fixo; retirada de lucro é `owner`.
+
+### 12.3 Indicadores
+
+Cada indicador sai com rótulo, unidade (`brl`, `ratio` ou `days`), fórmula, limitação, status (`ok`, `warning` ou `unavailable`), motivo quando não é calculado e os problemas de qualidade que o afetam. Os textos ficam em `analytics/catalog.py`.
+
+- **Período:**
+  - entradas e saídas operacionais (fixas, variáveis, não classificadas);
+  - resultado e margem operacional de caixa, com a ressalva "não é lucro contábil";
+  - margem de contribuição;
+  - ponto de equilíbrio mensal, sem e com dívidas;
+  - saldo de investimentos, dívidas e sócios;
+  - variação do caixa;
+  - comprometimento com dívidas;
+  - atraso médio de recebimento e de pagamento (ponderado pelo valor);
+  - inadimplência;
+  - saldo no fim do período.
+- **Hoje:**
+  - saldo;
+  - dias de caixa;
+  - a receber e a pagar, em aberto e vencido;
+  - saldo devedor conhecido.
+
+**Período padrão:** os últimos 90 dias até hoje, no fuso da empresa. O período começa no máximo no primeiro saldo inicial cadastrado, porque antes dele não há registro (`analyzed_period`).
+
+**Normalização mensal:** se o período cobre meses-calendário inteiros, o número de meses é exato. Caso contrário, usa a duração média do mês (30,4375 dias).
+
+**Atraso em vez de "prazo médio de recebimento":** o prazo médio clássico parte da data da venda, mas `issued_on` é opcional. O vencimento é sempre preenchido. O atraso ponderado também é a informação que a Etapa 5 precisa para ajustar recebíveis agendados (§8.1).
+
+### 12.4 Portão de qualidade dos dados
+
+| Problema | Bloqueia (não calcula) | Ressalva (calcula com aviso) |
+|---|---|---|
+| Nenhuma conta de caixa | Todos os do período, saldo e dias de caixa | — |
+| Período antes do início dos registros | Todos os do período | — |
+| Menos de 30 dias de registros | Pontos de equilíbrio, dias de caixa | Margens, comprometimento |
+| Mês (≥ 15 dias no período) sem lançamentos | — | Todos os de fluxo e dias de caixa |
+| Mais de 20% das saídas sem fixo/variável | Margem de contribuição, pontos de equilíbrio | (até 20%: ressalva nos mesmos) |
+| Conta de dinheiro físico ficou negativa em algum dia | — | Saldo, saldo final, dias de caixa |
+| Último lançamento há mais de 15 dias | — | Saldo, dias de caixa |
+| Dívida ativa sem parcelas nem saldo informado | — | Saldo devedor |
+
+**Por que bloquear em vez de avisar.** Com 10 dias de registro, um aluguel pago nesse intervalo viraria três aluguéis por mês. Um ponto de equilíbrio calculado assim é errado, não apenas impreciso, e um número errado é pior que nenhum.
+
+**Meses vazios só geram aviso.** Não há como saber se o mês não teve movimento ou se nada foi lançado. Bloquear travaria a empresa para sempre. A ressalva diz isso claramente.
+
+### 12.5 Alertas
+
+Os alertas são avaliados hoje, sobre os últimos 90 dias.
+
+| Alerta | Severidade | Condição |
+|---|---|---|
+| `negative_cash_balance` | crítico | Saldo total < 0 |
+| `cash_reserve_below_target` | aviso | Dias de caixa < `min_cash_reserve_days`. Mostra quanto falta em reais |
+| `operating_loss` | aviso | Resultado operacional < 0 |
+| `margin_below_target` | aviso | Margem < `target_operating_margin`. Não se repete se já há prejuízo |
+| `debt_service_above_limit` | aviso | Comprometimento > `max_debt_service_ratio` |
+| `withdrawals_exceed_result` | aviso | Retiradas dos sócios > resultado operacional |
+| `overdue_payables` / `overdue_receivables` | aviso | Títulos vencidos em aberto |
+
+Sem o parâmetro, a regra correspondente não roda. Ela aparece em `not_evaluated` e o parâmetro em `missing_parameters`, para a interface perguntar. O sistema não presume a meta de ninguém. Se o indicador necessário foi bloqueado pela qualidade dos dados, a regra também aparece em `not_evaluated`, com o motivo.
+
+Cada alerta traz `evidence`: os números e o parâmetro usados. É o material que a Etapa 6 vai usar para explicar e sugerir, sem precisar recalcular.
+
+### 12.6 Por que indicadores e alertas não são gravados
+
+Lançamentos antigos podem ser corrigidos (editar, estornar). Indicadores gravados ficariam desatualizados e exigiriam um job para recalcular. Calcular na hora custa poucas consultas agregadas sobre índices `(company_id, occurred_on)`, e o volume de um pequeno negócio é baixo.
+
+Quando a Etapa 6 gerar um diagnóstico, ela grava **a evidência daquele momento** junto com o diagnóstico. É isso que precisa de histórico.
+
+### 12.7 Parâmetros e permissões
+
+- `GET /analytics/parameters`: viewer+. Todos os campos começam nulos.
+- `PUT /analytics/parameters`: admin+, porque muda os alertas de todos os participantes.
+  - Os três campos são obrigatórios no corpo. `null` desliga o parâmetro.
+  - Esquecer um campo nunca apaga um parâmetro sem querer.
+  - Cada mudança gera um registro de auditoria. Um PUT que não muda nada não gera registro.
+- Razões são frações com até 4 casas: `0.15` = 15%.
+
+### 12.8 Endpoints (prefixo `/api/v1/companies/{company_id}/analytics`)
+
+| Rota | Conteúdo |
+|---|---|
+| `GET /summary?start=&end=` | Indicadores do período, posição de hoje e qualidade dos dados |
+| `GET /alerts` | Alertas de hoje, regras não avaliadas, parâmetros faltando |
+| `GET /monthly?start=&end=` | Fluxo mês a mês com saldo no fim de cada mês (padrão: 12 meses). Base dos gráficos (Etapa 7) e das previsões (Etapa 5) |
+| `GET /categories?start=&end=` | Total e participação de cada categoria, dentro do mesmo tipo e natureza |
+| `GET/PUT /parameters` | Parâmetros da empresa |
+
+**Isolamento:**
+- A suíte automática agora cobre 47 rotas `{company_id}`.
+- Um teste dedicado confirma que nenhuma agregação soma dados de outra empresa.
+- A mutação que remove o filtro por empresa das consultas foi detectada pelos testes.
+
+### 12.9 Próxima etapa (5): projeção de caixa
+
+Proposta, a validar antes de implementar:
+
+1. **Projeção determinística de 30 a 90 dias** (§8.1):
+   - saldo de hoje;
+   - mais as contas a receber agendadas, ajustadas pelo atraso médio de recebimento (§12.3);
+   - menos as contas a pagar agendadas;
+   - menos a média de gastos não agendados.
+   Resposta à pergunta mais urgente do microempreendedor: "vai faltar dinheiro?". Com poucos dados históricos, é mais confiável que qualquer modelo estatístico.
+2. **Baseline estatístico** para os fluxos não agendados, a partir de `/analytics/monthly`, com intervalo de confiança, e **backtesting** antes de exibir qualquer previsão. É aqui que `statsmodels` (e pandas) entram, se o backtesting justificar.
+3. **Novo alerta:** "saldo projetado abaixo da reserva mínima em N dias", usando o parâmetro que já existe.

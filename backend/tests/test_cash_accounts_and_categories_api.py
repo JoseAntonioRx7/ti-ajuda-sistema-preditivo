@@ -103,6 +103,39 @@ def test_cost_behavior_only_for_expenses(fin: FinancialScenario) -> None:
     assert response.status_code == 422
 
 
+def test_categories_default_to_operating_activity(fin: FinancialScenario) -> None:
+    category = fin.ok("GET", f"/categories/{fin.expense_category_id}")
+    assert category["activity"] == "operating"
+
+
+def test_default_categories_include_non_operating_flows(fin: FinancialScenario) -> None:
+    created = {c["name"]: c for c in fin.ok("POST", "/categories/defaults")}
+    assert created["Empréstimos recebidos"]["activity"] == "financing"
+    assert created["Pagamento de empréstimos"]["activity"] == "financing"
+    assert created["Aportes dos sócios"]["activity"] == "owner"
+    assert created["Retiradas dos sócios"]["activity"] == "owner"
+    assert created["Compra de equipamentos"]["activity"] == "investing"
+    assert created["Pró-labore"]["activity"] == "operating"  # remuneração, não retirada
+
+
+def test_cost_behavior_only_for_operating_expenses(fin: FinancialScenario) -> None:
+    body = {"name": "Parcela", "kind": "expense", "activity": "financing", "cost_behavior": "fixed"}
+    assert fin.call("POST", "/categories", body).status_code == 422
+
+    # Aluguel é fixo: mudar a natureza exige limpar o fixo/variável junto.
+    path = f"/categories/{fin.expense_category_id}"
+    assert fin.call("PATCH", path, {"activity": "investing"}).status_code == 422
+    updated = fin.ok("PATCH", path, {"activity": "investing", "cost_behavior": None})
+    assert (updated["activity"], updated["cost_behavior"]) == ("investing", None)
+    # E o caminho inverso também é barrado.
+    assert fin.call("PATCH", path, {"cost_behavior": "fixed"}).status_code == 422
+
+
+def test_activity_cannot_be_null(fin: FinancialScenario) -> None:
+    path = f"/categories/{fin.expense_category_id}"
+    assert fin.call("PATCH", path, {"activity": None}).status_code == 422
+
+
 def test_subcategory_must_match_parent_kind_and_depth(fin: FinancialScenario) -> None:
     sub = fin.ok(
         "POST",

@@ -33,7 +33,7 @@ OPEN_STATUSES = (SettlementStatus.OPEN, SettlementStatus.PARTIALLY_SETTLED)
 
 # --- Contas de caixa ------------------------------------------------------------------
 
-_signed_amount = case(
+signed_amount = case(
     (FinancialTransaction.kind == EntryKind.INCOME, FinancialTransaction.amount),
     else_=-FinancialTransaction.amount,
 )
@@ -63,7 +63,7 @@ def account_name_taken(
 def account_movements(session: Session, company_id: uuid.UUID) -> dict[uuid.UUID, Decimal]:
     """Entradas menos saídas por conta (sem o saldo inicial)."""
     rows = session.execute(
-        select(FinancialTransaction.cash_account_id, func.sum(_signed_amount))
+        select(FinancialTransaction.cash_account_id, func.sum(signed_amount))
         .where(FinancialTransaction.company_id == company_id)
         .group_by(FinancialTransaction.cash_account_id)
     ).all()

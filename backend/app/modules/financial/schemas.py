@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from app.modules.financial.models import (
     CashAccountKind,
+    CashFlowActivity,
     CostBehavior,
     DebtKind,
     DebtStatus,
@@ -100,11 +101,19 @@ class CategoryCreate(BaseModel):
     kind: EntryKind
     parent_id: uuid.UUID | None = None
     cost_behavior: CostBehavior | None = None
+    activity: CashFlowActivity = Field(
+        default=CashFlowActivity.OPERATING,
+        description="operating (dia a dia), investing (equipamentos), financing "
+        "(empréstimos e dívidas) ou owner (aportes e retiradas dos sócios).",
+    )
 
     @model_validator(mode="after")
-    def _behavior_only_for_expenses(self) -> "CategoryCreate":
-        if self.cost_behavior is not None and self.kind is not EntryKind.EXPENSE:
-            raise ValueError("Custo fixo/variável só se aplica a despesas.")
+    def _behavior_only_for_operating_expenses(self) -> "CategoryCreate":
+        if self.cost_behavior is not None:
+            if self.kind is not EntryKind.EXPENSE:
+                raise ValueError("Custo fixo/variável só se aplica a despesas.")
+            if self.activity is not CashFlowActivity.OPERATING:
+                raise ValueError("Custo fixo/variável só se aplica a despesas operacionais.")
         return self
 
 
@@ -114,6 +123,7 @@ class CategoryUpdate(_NoNullFields):
     name: Name | None = None
     parent_id: uuid.UUID | None = None
     cost_behavior: CostBehavior | None = None
+    activity: CashFlowActivity | None = None
     is_active: bool | None = None
 
 
@@ -123,6 +133,7 @@ class CategoryRead(_Read):
     kind: EntryKind
     parent_id: uuid.UUID | None
     cost_behavior: CostBehavior | None
+    activity: CashFlowActivity
     is_active: bool
 
 

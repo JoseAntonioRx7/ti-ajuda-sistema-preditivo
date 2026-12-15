@@ -3,10 +3,10 @@
 Plataforma de inteligência empresarial para microempreendedores e pequenos negócios.
 Uma iniciativa da **TIentrega**.
 
-> **Estado atual: Etapa 3 concluída** — fundação, autenticação, empresas e o módulo
-> financeiro completo (contas, categorias, lançamentos, transferências, contas a pagar e
-> a receber, dívidas). Ainda não há indicadores, previsões nem interface. Plano e decisões
-> em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
+> **Estado atual: Etapa 4 concluída**: fundação, autenticação, empresas, módulo
+> financeiro e indicadores (com portão de qualidade dos dados, parâmetros da empresa e
+> alertas). Ainda não há previsões nem interface. Plano e decisões em
+> [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 >
 > **Fase atual: uso interno da TIentrega.** O cadastro aberto está desligado; contas são
 > criadas por administradores da plataforma.
@@ -82,6 +82,18 @@ alembic downgrade -1
 
 O teste `test_models_and_migrations_are_in_sync` falha se um model for alterado sem a
 migração correspondente.
+
+## Etapa 4 — o que foi entregue
+
+Indicadores sob `/api/v1/companies/{company_id}/analytics`:
+- `summary`: indicadores do período e posição de hoje, com fórmula, limitações e qualidade dos dados;
+- `monthly`: série mês a mês;
+- `categories`: participação por categoria;
+- `alerts`: comparação com os parâmetros que a própria empresa define em `parameters`.
+
+As categorias ganharam a natureza do fluxo (operacional, investimento, dívidas, sócios). Empréstimo recebido e retirada do sócio deixam de contar como receita ou despesa. Detalhes em `docs/ARQUITETURA.md` §12.
+
+Empresas criadas antes desta etapa: chame de novo `POST /categories/defaults`. Ele é idempotente e acrescenta só as categorias novas ("Empréstimos recebidos", "Pagamento de empréstimos", "Aportes dos sócios", "Retiradas dos sócios", "Compra/Venda de equipamentos").
 
 ## Etapa 3 — o que foi entregue
 

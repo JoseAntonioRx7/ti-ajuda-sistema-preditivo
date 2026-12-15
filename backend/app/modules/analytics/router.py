@@ -1,0 +1,208 @@
+"""Rotas de indicadores, todas sob /companies/{company_id}/analytics.
+
+Leitura: qualquer participante (viewer+). Parâmetros: admin+, porque mudam os alertas de
+todos os participantes, como a estrutura das contas de caixa.
+"""
+
+from datetime import date
+
+from fastapi import APIRouter
+
+from app.modules.analytics import service
+from app.modules.analytics.alerts import AlertReport
+from app.modules.analytics.indicators import Indicator, Summary
+from app.modules.analytics.periods import Period
+from app.modules.analytics.quality import Issue
+from app.modules.analytics.schemas import (
+    AlertRead,
+    AlertReportRead,
+    CategoryBreakdownRead,
+    CategoryTotalRead,
+    IndicatorRead,
+    IssueRead,
+    MonthlyRead,
+    MonthRead,
+    NotEvaluatedRead,
+    ParametersRead,
+    ParametersUpdate,
+    PeriodRead,
+    SummaryRead,
+)
+from app.modules.authentication.dependencies import DbSession
+from app.modules.companies.dependencies import CompanyAccess, CompanyAdmin
+
+router = APIRouter(prefix="/companies/{company_id}/analytics", tags=["indicadores"])
+
+_START = "Início do período (padrão: 90 dias antes do fim)."
+_END = "Fim do período, no máximo hoje (padrão: hoje)."
+
+
+def _period(period: Period | None) -> PeriodRead | None:
+    if period is None:
+        return None
+    return PeriodRead(start=period.start, end=period.end, days=period.days)
+
+
+def _issue(issue: Issue) -> IssueRead:
+    return IssueRead(
+        code=issue.code,
+        severity=issue.severity.value,
+        message=issue.message,
+        blocks=sorted(issue.blocks),
+        warns=sorted(issue.warns),
+        details=issue.details,
+    )
+
+
+def _indicator(indicator: Indicator) -> IndicatorRead:
+    return IndicatorRead(
+        code=indicator.code.value,
+        label=indicator.label,
+        unit=indicator.unit.value,
+        value=indicator.value,
+        status=indicator.status.value,
+        formula=indicator.formula,
+        limitation=indicator.limitation,
+        reason=indicator.reason,
+        issues=list(indicator.issues),
+        details=indicator.details,
+    )
+
+
+def _summary(summary: Summary) -> SummaryRead:
+    requested = _period(summary.requested)
+    assert requested is not None
+    return SummaryRead(
+        as_of=summary.as_of,
+        requested_period=requested,
+        analyzed_period=_period(summary.effective),
+        quality=[_issue(i) for i in summary.quality],
+        period=[_indicator(i) for i in summary.period],
+        position=[_indicator(i) for i in summary.position],
+    )
+
+
+def _alerts(report: AlertReport) -> AlertReportRead:
+    return AlertReportRead(
+        as_of=report.summary.as_of,
+        analyzed_period=_period(report.summary.effective),
+        alerts=[
+            AlertRead(
+                code=a.code,
+                severity=a.severity.value,
+                title=a.title,
+                message=a.message,
+                evidence=a.evidence,
+            )
+            for a in report.alerts
+        ],
+        not_evaluated=[
+            NotEvaluatedRead(code=n.code, reason=n.reason) for n in report.not_evaluated
+        ],
+        missing_parameters=report.missing_parameters,
+        quality=[_issue(i) for i in report.summary.quality],
+    )
+
+
+@router.get("/summary", response_model=SummaryRead)
+def read_summary(
+    ctx: CompanyAccess, db: DbSession, start: date | None = None, end: date | None = None
+) -> SummaryRead:
+    """Indicadores do período e posição de hoje, com fórmula, limitações e qualidade."""
+    return _summary(service.summary(db, ctx, start, end))
+
+
+@router.get("/alerts", response_model=AlertReportRead)
+def read_alerts(ctx: CompanyAccess, db: DbSession) -> AlertReportRead:
+    """Alertas de hoje (últimos 90 dias), comparando indicadores com os parâmetros."""
+    return _alerts(service.alert_report(db, ctx))
+
+
+@router.get("/monthly", response_model=MonthlyRead)
+def read_monthly(
+    ctx: CompanyAccess, db: DbSession, start: date | None = None, end: date | None = None
+) -> MonthlyRead:
+    """Fluxo de caixa mês a mês (padrão: últimos 12 meses, o atual parcial)."""
+    report = service.monthly(db, ctx, start, end)
+    requested = _period(report.requested)
+    assert requested is not None
+    return MonthlyRead(
+        requested_period=requested,
+        analyzed_period=_period(report.effective),
+        months=[
+            MonthRead(
+                month=m.month,
+                start=m.period.start,
+                end=m.period.end,
+                partial=m.partial,
+                has_entries=m.has_entries,
+                operating_income=m.flows.operating_income,
+                operating_expenses=m.flows.operating_expenses,
+                operating_result=m.flows.operating_result,
+                investing_net=m.flows.investing_inflows - m.flows.investing_outflows,
+                financing_net=m.flows.financing_inflows - m.flows.financing_outflows,
+                owner_net=m.flows.owner_inflows - m.flows.owner_outflows,
+                net_cash_flow=m.flows.net_cash_flow,
+                closing_balance=m.closing_balance,
+            )
+            for m in report.months
+        ],
+    )
+
+
+@router.get("/categories", response_model=CategoryBreakdownRead)
+def read_categories(
+    ctx: CompanyAccess, db: DbSession, start: date | None = None, end: date | None = None
+) -> CategoryBreakdownRead:
+    """Total por categoria no período (padrão: últimos 90 dias)."""
+    report = service.categories(db, ctx, start, end)
+    requested = _period(report.requested)
+    assert requested is not None
+    return CategoryBreakdownRead(
+        requested_period=requested,
+        analyzed_period=_period(report.effective),
+        categories=[
+            CategoryTotalRead(
+                category_id=r.category_id,
+                name=r.name,
+                parent_id=r.parent_id,
+                kind=r.kind,
+                activity=r.activity,
+                cost_behavior=r.cost_behavior,
+                total=r.total,
+                share=r.share,
+            )
+            for r in report.rows
+        ],
+    )
+
+
+def _parameters(db: DbSession, ctx: CompanyAccess) -> ParametersRead:
+    params = service.get_parameters(db, ctx)
+    if params is None:
+        return ParametersRead(
+            min_cash_reserve_days=None,
+            target_operating_margin=None,
+            max_debt_service_ratio=None,
+            updated_at=None,
+        )
+    return ParametersRead(
+        min_cash_reserve_days=params.min_cash_reserve_days,
+        target_operating_margin=params.target_operating_margin,
+        max_debt_service_ratio=params.max_debt_service_ratio,
+        updated_at=params.updated_at,
+    )
+
+
+@router.get("/parameters", response_model=ParametersRead)
+def read_parameters(ctx: CompanyAccess, db: DbSession) -> ParametersRead:
+    return _parameters(db, ctx)
+
+
+@router.put("/parameters", response_model=ParametersRead)
+def update_parameters(
+    payload: ParametersUpdate, ctx: CompanyAdmin, db: DbSession
+) -> ParametersRead:
+    """Define os parâmetros da empresa. Envie os três campos; `null` desliga o alerta."""
+    service.update_parameters(db, ctx, payload)
+    return _parameters(db, ctx)

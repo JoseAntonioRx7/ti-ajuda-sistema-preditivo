@@ -188,3 +188,27 @@ def test_listings_never_include_other_company_data(
         + [d["id"] for d in attacker.ok("GET", "/debts")]
     )
     assert not set(ids.values()) & set(collected)
+
+
+def test_indicators_only_aggregate_own_company(client: TestClient, db_session: Session) -> None:
+    """As consultas agregadas também filtram por empresa: nenhum número de B vaza em A."""
+    a = build_scenario(client, db_session, "Empresa Fictícia A")
+    b = build_scenario(client, db_session, "Empresa Fictícia B")
+    a.transaction("income", "100.00", "2026-03-10")
+    b.transaction("income", "5000.00", "2026-03-10")
+    b.transaction("expense", "700.00", "2026-03-11")
+    b.title("receivables", "900.00", "2026-03-01")
+    b.title("payables", "300.00", "2026-03-01")
+
+    period = "?start=2026-03-01&end=2026-03-31"
+    summary = a.ok("GET", f"/analytics/summary{period}")
+    values = {i["code"]: i["value"] for i in summary["period"] + summary["position"]}
+    assert values["operating_income"] == "100.00"
+    assert values["operating_expenses"] == "0.00"
+    assert values["closing_balance"] == values["cash_balance"] == "1100.00"
+    assert values["receivables_open"] == values["payables_open"] == "0.00"
+
+    monthly = a.ok("GET", f"/analytics/monthly{period}")["months"]
+    assert [m["operating_income"] for m in monthly] == ["100.00"]
+    categories = a.ok("GET", f"/analytics/categories{period}")["categories"]
+    assert [(c["name"], c["total"]) for c in categories] == [("Vendas", "100.00")]

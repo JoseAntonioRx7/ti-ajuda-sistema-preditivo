@@ -290,6 +290,40 @@ def test_db_rejects_cost_behavior_on_income_category(db_session: Session) -> Non
     )
 
 
+def test_db_rejects_cost_behavior_outside_operations(db_session: Session) -> None:
+    from app.modules.financial.models import CashFlowActivity, CostBehavior
+
+    company = factories.make_company(db_session)
+    _assert_rejected(
+        db_session,
+        FinancialCategory(
+            company_id=company.id,
+            name="Pagamento de empréstimos",
+            kind=EntryKind.EXPENSE,
+            cost_behavior=CostBehavior.FIXED,
+            activity=CashFlowActivity.FINANCING,
+        ),
+        "ck_financial_categories_cost_behavior_operating_only",
+    )
+
+
+def test_db_rejects_financial_parameters_out_of_range(db_session: Session) -> None:
+    from app.modules.analytics.models import FinancialParameters
+
+    company = factories.make_company(db_session)
+    for field, value, constraint in (
+        ("min_cash_reserve_days", 366, "reserve_days_range"),
+        ("target_operating_margin", Decimal("1.5"), "target_margin_range"),
+        ("max_debt_service_ratio", Decimal("-0.1"), "debt_service_range"),
+    ):
+        _assert_rejected(
+            db_session,
+            FinancialParameters(company_id=company.id, **{field: value}),
+            f"ck_financial_parameters_{constraint}",
+        )
+        db_session.expunge_all()
+
+
 def test_db_rejects_installment_number_without_debt(db_session: Session) -> None:
     company = factories.make_company(db_session)
     _assert_rejected(
