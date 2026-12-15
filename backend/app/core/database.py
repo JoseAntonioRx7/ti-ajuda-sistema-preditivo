@@ -13,6 +13,11 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
 
+# Garante que TODOS os models estejam registrados antes de qualquer sessão ser usada,
+# qualquer que seja o ponto de entrada (API, CLI, scripts). Sem isso, um processo que
+# importe só parte dos models falha ao resolver chaves estrangeiras.
+from app.db import registry as _registry  # noqa: F401
+
 
 @lru_cache
 def get_engine() -> Engine:

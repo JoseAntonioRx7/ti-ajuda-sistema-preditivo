@@ -23,6 +23,10 @@ class AuditAction(StrEnum):
     DELETE = "delete"
     SETTLE = "settle"
     LOGIN = "login"
+    LOGIN_FAILED = "login_failed"
+    LOGOUT = "logout"
+    PASSWORD_CHANGE = "password_change"
+    TOKEN_REUSE_DETECTED = "token_reuse_detected"
 
 
 class AuditLog(UUIDPrimaryKeyMixin, Base):

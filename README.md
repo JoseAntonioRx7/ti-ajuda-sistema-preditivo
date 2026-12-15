@@ -3,8 +3,12 @@
 Plataforma de inteligência empresarial para microempreendedores e pequenos negócios.
 Uma iniciativa da **TIentrega**.
 
-> **Estado atual: Etapa 1 — Fundação concluída.** Ainda não há autenticação, endpoints de
-> negócio nem interface. Veja o plano completo em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
+> **Estado atual: Etapa 2 concluída** — fundação, autenticação, empresas e permissões.
+> Ainda não há módulo financeiro nem interface. Plano e decisões em
+> [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
+>
+> **Fase atual: uso interno da TIentrega.** O cadastro aberto está desligado; contas são
+> criadas por administradores da plataforma.
 
 ## Requisitos
 
@@ -24,12 +28,27 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 cp .env.example .env
 
-# 3. Schema
+# 3. Gere a chave JWT e coloque em TIAJUDA_JWT_SECRET_KEY no .env
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+
+# 4. Schema
 alembic upgrade head
 
-# 4. API
+# 5. Primeiro administrador da plataforma (a senha é pedida no terminal)
+python -m app.cli create-admin --email voce@tientrega.com.br --name "Seu Nome"
+
+# 6. API
 uvicorn app.main:app --reload
 ```
+
+### Fluxo de autenticação (para o frontend)
+
+1. `POST /api/v1/auth/login` → `access_token` no corpo (guarde **só em memória**) e
+   cookie `HttpOnly` de renovação.
+2. Envie `Authorization: Bearer <access_token>` nas requisições.
+3. Ao receber `401`, chame `POST /api/v1/auth/refresh` (com `credentials: "include"`) e
+   repita a requisição. Se o refresh também der `401`, envie o usuário ao login.
+4. `POST /api/v1/auth/logout` encerra a sessão do dispositivo.
 
 - Liveness: <http://localhost:8000/api/v1/health>
 - Readiness (verifica o banco): <http://localhost:8000/api/v1/health/ready>
@@ -63,6 +82,14 @@ alembic downgrade -1
 O teste `test_models_and_migrations_are_in_sync` falha se um model for alterado sem a
 migração correspondente.
 
+## Etapa 2 — o que foi entregue
+
+Autenticação (argon2id, JWT de 15 min, token de renovação rotativo com detecção de reuso,
+bloqueio por tentativas), administração de contas pela equipe TIentrega, empresas com
+papéis (owner/admin/member/viewer), gestão de membros, validação de CPF/CNPJ (inclusive
+CNPJ alfanumérico), auditoria com `X-Request-ID`, CLI e CI. Detalhes em
+`docs/ARQUITETURA.md` §10.
+
 ## Etapa 1 — o que foi entregue
 
 | Item | Onde |
@@ -73,7 +100,7 @@ migração correspondente.
 | Health checks de liveness e readiness | `app/modules/health/` |
 | Modelagem: usuários, empresas, vínculos, contas de caixa, categorias, lançamentos, contas a pagar/receber, dívidas, auditoria | `app/modules/*/models.py` |
 | Migração inicial revisada | `alembic/versions/0001_initial_schema.py` |
-| 29 testes: constraints financeiras, isolamento entre empresas no banco, migrações, health, configuração | `tests/` |
+| Testes: constraints financeiras, isolamento entre empresas no banco, migrações, health, configuração | `tests/` |
 
 ## Dados de teste
 
