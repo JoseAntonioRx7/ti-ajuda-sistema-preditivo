@@ -3,8 +3,8 @@
 Plataforma de inteligência empresarial para microempreendedores e pequenos negócios.
 Uma iniciativa da **TIentrega**.
 
-> **Estado atual: Etapa 1 — Fundação concluída.** Ainda não há autenticação, endpoints de
-> negócio nem interface. Veja o plano completo em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
+> **Estado atual: Etapa 2 — Autenticação e empresas concluída.** Ainda não há endpoints
+> financeiros nem interface. Veja o plano completo em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 
 ## Requisitos
 
@@ -22,7 +22,7 @@ cd backend
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
-cp .env.example .env
+cp .env.example .env               # Windows: copy .env.example .env
 
 # 3. Schema
 alembic upgrade head
@@ -62,6 +62,38 @@ alembic downgrade -1
 
 O teste `test_models_and_migrations_are_in_sync` falha se um model for alterado sem a
 migração correspondente.
+
+## Endpoints disponíveis
+
+| Método | Rota (prefixo `/api/v1`) | Acesso |
+|---|---|---|
+| GET | `/health`, `/health/ready` | público |
+| POST | `/auth/register` | público |
+| POST | `/auth/login` | público; devolve token de acesso e grava cookie de refresh |
+| POST | `/auth/refresh` | cookie de refresh; rotaciona o token |
+| POST | `/auth/logout` | cookie de refresh; encerra a sessão do dispositivo |
+| GET | `/users/me` | autenticado |
+| POST / GET | `/companies` | autenticado; quem cria vira `owner` |
+| GET | `/companies/{company_id}` | qualquer participante da empresa |
+| PATCH | `/companies/{company_id}` | `admin` ou `owner` |
+
+Na documentação interativa (`/docs`), faça login, copie o `access_token` e use o botão
+**Authorize**.
+
+## Etapa 2 — o que foi entregue
+
+| Item | Onde |
+|---|---|
+| Hash de senha argon2id, com rehash automático quando os parâmetros mudam | `app/core/security.py` |
+| JWT de acesso (15 min, HS256 fixo, emissor e tipo validados) | `app/core/security.py` |
+| Refresh token opaco em cookie httpOnly/Secure/SameSite=Strict, com rotação e revogação da sessão inteira ao detectar reuso | `app/modules/authentication/` |
+| Login com resposta e tempo iguais para e-mail inexistente e senha errada | `authentication/service.py` |
+| Contexto de empresa + papéis (`owner > admin > member > viewer`); empresa alheia responde 404 | `companies/dependencies.py` |
+| CRUD de empresas com validação de CPF/CNPJ, **incluindo CNPJ alfanumérico** (jul/2026) | `companies/`, `app/core/br_documents.py` |
+| Auditoria de cadastro, login, criação e alteração (só campos alterados), com `X-Request-ID` | `audit/service.py`, `core/request_context.py` |
+| Erros de validação sem eco dos valores enviados (senhas não voltam na resposta) | `app/core/errors.py` |
+| Migração 0002 revisada manualmente | `alembic/versions/0002_authentication.py` |
+| 107 testes, incluindo suíte de isolamento entre empresas via API | `tests/` |
 
 ## Etapa 1 — o que foi entregue
 

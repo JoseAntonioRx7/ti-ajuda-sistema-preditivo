@@ -193,8 +193,10 @@ def test_user_email_must_be_normalized(db_session: Session) -> None:
     )
 
 
-@pytest.mark.parametrize("document", ["123", "123.456.789-01", "abcdefghijk"])
-def test_company_document_must_be_11_or_14_digits(db_session: Session, document: str) -> None:
+@pytest.mark.parametrize(
+    "document", ["123", "123.456.789-01", "abcdefghijk", "12ABC34501DEAB", "12abc34501de35"]
+)
+def test_company_document_must_be_cpf_or_cnpj_format(db_session: Session, document: str) -> None:
     _assert_rejected(
         db_session,
         Company(
@@ -203,7 +205,7 @@ def test_company_document_must_be_11_or_14_digits(db_session: Session, document:
             segment=BusinessSegment.RETAIL,
             business_size=BusinessSize.MEI,
         ),
-        "ck_companies_legal_document_digits",
+        "ck_companies_legal_document_format",
     )
 
 

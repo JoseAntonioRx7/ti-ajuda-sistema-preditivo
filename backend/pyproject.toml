@@ -14,6 +14,10 @@ dependencies = [
     "sqlalchemy>=2.0.30",
     "alembic>=1.13",
     "psycopg[binary]>=3.2",
+    "pydantic[email]>=2.9",  # EmailStr (email-validator)
+    "pwdlib[argon2]>=0.2",  # hash de senha argon2id
+    "PyJWT>=2.9",  # tokens de acesso
+    "tzdata>=2024.1",  # base de fusos IANA (necessária no Windows para zoneinfo)
 ]
 
 [project.optional-dependencies]

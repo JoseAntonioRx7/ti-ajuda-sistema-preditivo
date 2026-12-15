@@ -89,5 +89,6 @@ def app(db_session: Session) -> FastAPI:
 
 @pytest.fixture
 def client(app: FastAPI) -> Iterator[TestClient]:
-    with TestClient(app) as test_client:
+    # https: o cookie de refresh é `Secure` e não seria enviado em http.
+    with TestClient(app, base_url="https://testserver") as test_client:
         yield test_client
