@@ -10,6 +10,9 @@ Princípio central: separar o que JÁ ACONTECEU do que PODERÁ ACONTECER.
 - Transferência entre contas da própria empresa = dois lançamentos (saída na origem,
   entrada no destino) com o mesmo `transfer_id`. Não é receita nem despesa: os
   indicadores devem ignorar lançamentos com `transfer_id`.
+- A natureza do fluxo (`CashFlowActivity`) fica na categoria. Pagamento de parcela de
+  dívida (conta a pagar com `debt_id`) é sempre financiamento, qualquer que seja a
+  categoria.
 
 Isolamento: toda tabela possui `company_id` e UNIQUE (company_id, id). Referências
 entre tabelas usam FKs compostas, impedindo vínculos entre empresas diferentes.
@@ -57,6 +60,23 @@ class CostBehavior(StrEnum):
 
     FIXED = "fixed"  # não muda com as vendas (aluguel, internet)
     VARIABLE = "variable"  # acompanha as vendas (mercadoria, taxa de maquininha)
+
+
+class CashFlowActivity(StrEnum):
+    """Natureza do fluxo, como na DFC (demonstração dos fluxos de caixa).
+
+    Só o fluxo OPERACIONAL entra em faturamento, margem e ponto de equilíbrio. Sem esta
+    separação, um empréstimo recebido vira "receita" e a compra de um forno vira
+    "despesa do mês", distorcendo exatamente os números que orientam as sugestões.
+    """
+
+    OPERATING = "operating"  # vendas, aluguel, insumos, salários, pró-labore
+    INVESTING = "investing"  # compra/venda de equipamentos, veículos, reformas
+    FINANCING = "financing"  # empréstimos recebidos e pagamento de dívidas
+    # Aportes e retiradas dos sócios. Na DFC entrariam em "financiamento"; ficam à parte
+    # porque misturar dinheiro pessoal com o da empresa é um problema central do
+    # microempreendedor, e porque retirada não é dívida (não entra no comprometimento).
+    OWNER = "owner"
 
 
 class SettlementStatus(StrEnum):
@@ -129,6 +149,10 @@ class FinancialCategory(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint(
             "cost_behavior IS NULL OR kind = 'expense'", name="cost_behavior_expense_only"
         ),
+        # Fixo/variável descreve custos da operação; não se aplica a investimento ou dívida.
+        CheckConstraint(
+            "cost_behavior IS NULL OR activity = 'operating'", name="cost_behavior_operating_only"
+        ),
     )
 
     company_id: Mapped[uuid.UUID] = _company_fk()
@@ -137,6 +161,11 @@ class FinancialCategory(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     kind: Mapped[EntryKind] = mapped_column(str_enum(EntryKind, "kind"))
     cost_behavior: Mapped[CostBehavior | None] = mapped_column(
         str_enum(CostBehavior, "cost_behavior")
+    )
+    activity: Mapped[CashFlowActivity] = mapped_column(
+        str_enum(CashFlowActivity, "activity"),
+        default=CashFlowActivity.OPERATING,
+        server_default=CashFlowActivity.OPERATING.value,
     )
     # Categoria em uso não é excluída: é arquivada, preservando o histórico.
     is_active: Mapped[bool] = mapped_column(default=True, server_default="true")

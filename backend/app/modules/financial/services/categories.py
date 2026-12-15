@@ -16,12 +16,12 @@ from app.modules.companies.dependencies import CompanyContext
 from app.modules.financial import repository
 from app.modules.financial.common import flush_or_conflict, snapshot
 from app.modules.financial.default_categories import templates_for
-from app.modules.financial.models import EntryKind, FinancialCategory
+from app.modules.financial.models import CashFlowActivity, EntryKind, FinancialCategory
 from app.modules.financial.schemas import CategoryCreate, CategoryUpdate
 
 CATEGORY_NOT_FOUND = "Categoria não encontrada."
 _NAME_TAKEN = "Já existe uma categoria deste tipo com este nome."
-_FIELDS = ("name", "kind", "parent_id", "cost_behavior", "is_active")
+_FIELDS = ("name", "kind", "parent_id", "cost_behavior", "activity", "is_active")
 
 
 def get(session: Session, ctx: CompanyContext, category_id: uuid.UUID) -> FinancialCategory:
@@ -104,8 +104,16 @@ def update(
 
     if updates.get("parent_id") is not None:
         _validate_parent(session, ctx, updates["parent_id"], category.kind, category.id)
-    if updates.get("cost_behavior") is not None and category.kind is not EntryKind.EXPENSE:
-        raise BusinessRuleError("Custo fixo/variável só se aplica a despesas.")
+    behavior = updates.get("cost_behavior", category.cost_behavior)
+    activity = updates.get("activity", category.activity)
+    if behavior is not None:
+        if category.kind is not EntryKind.EXPENSE:
+            raise BusinessRuleError("Custo fixo/variável só se aplica a despesas.")
+        if activity is not CashFlowActivity.OPERATING:
+            raise BusinessRuleError(
+                "Custo fixo/variável só se aplica a despesas operacionais. "
+                "Para mudar a natureza, envie também cost_behavior: null."
+            )
     new_name: str | None = updates.get("name")
     if (
         new_name is not None
@@ -150,6 +158,7 @@ def apply_defaults(session: Session, ctx: CompanyContext) -> list[FinancialCateg
             name=template.name,
             kind=template.kind,
             cost_behavior=template.cost_behavior,
+            activity=template.activity,
         )
         session.add(category)
         created.append(category)

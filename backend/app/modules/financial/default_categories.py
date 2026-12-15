@@ -12,7 +12,7 @@ alterá-la, porque a mesma despesa varia de negócio para negócio.
 from dataclasses import dataclass
 
 from app.modules.companies.models import BusinessSegment
-from app.modules.financial.models import CostBehavior, EntryKind
+from app.modules.financial.models import CashFlowActivity, CostBehavior, EntryKind
 
 
 @dataclass(frozen=True)
@@ -20,6 +20,12 @@ class CategoryTemplate:
     name: str
     kind: EntryKind
     cost_behavior: CostBehavior | None = None
+    activity: CashFlowActivity = CashFlowActivity.OPERATING
+
+
+_FINANCING = CashFlowActivity.FINANCING
+_INVESTING = CashFlowActivity.INVESTING
+_OWNER = CashFlowActivity.OWNER
 
 
 def _income(name: str) -> CategoryTemplate:
@@ -55,6 +61,14 @@ BASE: tuple[CategoryTemplate, ...] = (
     _variable("Combustível e transporte"),
     _variable("Juros e multas"),
     CategoryTemplate("Outras despesas", EntryKind.EXPENSE),
+    # Fora da operação: não entram em faturamento, margem nem ponto de equilíbrio.
+    CategoryTemplate("Empréstimos recebidos", EntryKind.INCOME, None, _FINANCING),
+    CategoryTemplate("Pagamento de empréstimos", EntryKind.EXPENSE, None, _FINANCING),
+    CategoryTemplate("Aportes dos sócios", EntryKind.INCOME, None, _OWNER),
+    # Pró-labore (remuneração pelo trabalho) é operacional; retirada é distribuição.
+    CategoryTemplate("Retiradas dos sócios", EntryKind.EXPENSE, None, _OWNER),
+    CategoryTemplate("Venda de equipamentos", EntryKind.INCOME, None, _INVESTING),
+    CategoryTemplate("Compra de equipamentos", EntryKind.EXPENSE, None, _INVESTING),
 )
 
 BY_SEGMENT: dict[BusinessSegment, tuple[CategoryTemplate, ...]] = {
