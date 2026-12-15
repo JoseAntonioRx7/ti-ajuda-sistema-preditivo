@@ -212,3 +212,8 @@ def test_indicators_only_aggregate_own_company(client: TestClient, db_session: S
     assert [m["operating_income"] for m in monthly] == ["100.00"]
     categories = a.ok("GET", f"/analytics/categories{period}")["categories"]
     assert [(c["name"], c["total"]) for c in categories] == [("Vendas", "100.00")]
+
+    # A projeção também só enxerga os títulos e lançamentos da própria empresa.
+    projection = a.ok("GET", "/analytics/projection?horizon_days=30")
+    assert projection["scheduled_inflows"] == projection["scheduled_outflows"] == "0.00"
+    assert projection["starting_balance"] == "1100.00"

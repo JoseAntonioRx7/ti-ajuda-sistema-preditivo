@@ -41,9 +41,13 @@ class Issue:
     blocks: frozenset[Code] = frozenset()
     warns: frozenset[Code] = frozenset()
     details: dict[str, str] = field(default_factory=dict)
+    # Para problemas que não afetam indicadores do catálogo (ex.: a projeção de caixa).
+    level: Severity | None = None
 
     @property
     def severity(self) -> Severity:
+        if self.level is not None:
+            return self.level
         if self.blocks:
             return Severity.BLOCKING
         return Severity.WARNING if self.warns else Severity.INFO

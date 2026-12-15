@@ -139,3 +139,50 @@ class ParametersUpdate(BaseModel):
     max_debt_service_ratio: Ratio | None = Field(
         description="Fatia máxima das entradas que pode ir para dívidas (0.30 = 30%)."
     )
+
+
+class ProjectionPointRead(BaseModel):
+    date: date
+    scheduled_inflows: Decimal
+    scheduled_outflows: Decimal
+    baseline_net: Decimal
+    balance: Decimal
+    low: Decimal | None
+    high: Decimal | None
+
+
+class AccuracyRead(BaseModel):
+    backtests: int = Field(description="Quantas vezes o método foi testado contra o passado.")
+    mean_absolute_error: Decimal | None = Field(
+        description="Erro médio, em reais, no horizonte inteiro. Nulo com menos de 3 testes."
+    )
+    mean_error: Decimal | None = Field(
+        description="Viés: positivo = o realizado foi melhor que o projetado (projeção "
+        "pessimista); negativo = otimista."
+    )
+
+
+class ProjectionRead(BaseModel):
+    as_of: date
+    horizon_days: int
+    status: Literal["ok", "warning", "unavailable"]
+    reason: str | None
+    quality: list[IssueRead]
+    assumptions: list[str]
+    starting_balance: Decimal
+    baseline_period: PeriodRead | None
+    baseline_daily_income: Decimal | None
+    baseline_daily_expense: Decimal | None
+    receivables_delay_days: int
+    scheduled_inflows: Decimal
+    scheduled_outflows: Decimal
+    ending_balance: Decimal | None
+    lowest_balance: Decimal | None
+    lowest_on: date | None
+    first_negative_on: date | None
+    reserve_amount: Decimal | None = Field(
+        description="Reserva mínima em reais (parâmetro em dias x ritmo de saídas)."
+    )
+    first_below_reserve_on: date | None
+    accuracy: AccuracyRead
+    points: list[ProjectionPointRead]

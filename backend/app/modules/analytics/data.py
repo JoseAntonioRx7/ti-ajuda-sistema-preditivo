@@ -29,6 +29,7 @@ from app.modules.analytics.facts import (
     TitleDelay,
     TitlePosition,
 )
+from app.modules.analytics.projection import DailyFlow, ScheduledItem
 from app.modules.financial.models import (
     AccountPayable,
     AccountReceivable,
@@ -296,3 +297,58 @@ def title_position(
         overdue_amount=overdue_amount or ZERO,
         overdue_count=overdue_count,
     )
+
+
+# --- Projeção -------------------------------------------------------------------------
+
+
+def open_titles(session: Session, model: TitleModel, company_id: uuid.UUID) -> list[ScheduledItem]:
+    """Títulos em aberto, com o que falta liquidar."""
+    paid = _paid(model, company_id)
+    remaining = model.amount - func.coalesce(paid.c.paid, 0)
+    kind = EntryKind.EXPENSE if model is AccountPayable else EntryKind.INCOME
+    rows = session.execute(
+        select(model.due_on, remaining, model.category_id)
+        .select_from(model)
+        .outerjoin(paid, paid.c.title_id == model.id)
+        .where(model.company_id == company_id, model.status.in_(OPEN_STATUSES))
+    ).all()
+    return [
+        ScheduledItem(kind=kind, due_on=due_on, amount=amount, category_id=category_id)
+        for due_on, amount, category_id in rows
+        if amount > 0
+    ]
+
+
+def unscheduled_flows(
+    session: Session, company_id: uuid.UUID, start: date, end: date
+) -> list[DailyFlow]:
+    """Lançamentos operacionais diretos (sem título e sem transferência), por dia e categoria.
+
+    É o "dia a dia" que a projeção estima pela média. Liquidações de títulos ficam de
+    fora porque o futuro delas já está nas contas a pagar e a receber.
+    """
+    rows = session.execute(
+        select(Tx.occurred_on, Tx.kind, Tx.category_id, func.sum(Tx.amount))
+        .join(
+            FinancialCategory,
+            and_(
+                FinancialCategory.company_id == Tx.company_id,
+                FinancialCategory.id == Tx.category_id,
+            ),
+        )
+        .where(
+            Tx.company_id == company_id,
+            Tx.transfer_id.is_(None),
+            Tx.payable_id.is_(None),
+            Tx.receivable_id.is_(None),
+            FinancialCategory.activity == CashFlowActivity.OPERATING,
+            Tx.occurred_on >= start,
+            Tx.occurred_on <= end,
+        )
+        .group_by(Tx.occurred_on, Tx.kind, Tx.category_id)
+    ).all()
+    return [
+        DailyFlow(day=day, kind=kind, amount=amount, category_id=category_id)
+        for day, kind, category_id, amount in rows
+    ]

@@ -3,10 +3,10 @@
 Plataforma de inteligência empresarial para microempreendedores e pequenos negócios.
 Uma iniciativa da **TIentrega**.
 
-> **Estado atual: Etapa 4 concluída**: fundação, autenticação, empresas, módulo
-> financeiro e indicadores (com portão de qualidade dos dados, parâmetros da empresa e
-> alertas). Ainda não há previsões nem interface. Plano e decisões em
-> [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
+> **Estado atual: Etapa 5 concluída**: fundação, autenticação, empresas, módulo
+> financeiro, indicadores (com qualidade dos dados, parâmetros e alertas) e projeção de
+> caixa de até 90 dias. Ainda não há diagnóstico com sugestões nem interface. Plano e
+> decisões em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 >
 > **Fase atual: uso interno da TIentrega.** O cadastro aberto está desligado; contas são
 > criadas por administradores da plataforma.
@@ -82,6 +82,17 @@ alembic downgrade -1
 
 O teste `test_models_and_migrations_are_in_sync` falha se um model for alterado sem a
 migração correspondente.
+
+## Etapa 5 — o que foi entregue
+
+`GET /api/v1/companies/{company_id}/analytics/projection?horizon_days=30|60|90` projeta o
+saldo dia a dia. A conta parte do saldo de hoje, soma as contas a receber (deslocadas pelo
+atraso médio de recebimento da empresa), subtrai as contas a pagar e aplica a média do dia
+a dia dos últimos 90 dias.
+
+A margem de erro é medida no histórico da própria empresa (backtesting). Os alertas ganharam
+"saldo projetado negativo" e "reserva vai ficar abaixo da meta". Detalhes em
+`docs/ARQUITETURA.md` §13.
 
 ## Etapa 4 — o que foi entregue
 
