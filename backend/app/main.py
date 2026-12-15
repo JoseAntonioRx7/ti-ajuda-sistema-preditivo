@@ -9,6 +9,7 @@ from app.core.logging import configure_logging
 from app.core.request_context import RequestIdMiddleware
 from app.modules.authentication.router import router as auth_router
 from app.modules.companies.router import router as companies_router
+from app.modules.financial.routers import router as financial_router
 from app.modules.health.router import router as health_router
 from app.modules.users.router import router as users_router
 
@@ -38,7 +39,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(RequestIdMiddleware)
 
     register_error_handlers(app)
-    for router in (health_router, auth_router, users_router, companies_router):
+    for router in (health_router, auth_router, users_router, companies_router, financial_router):
         app.include_router(router, prefix=settings.api_prefix)
     return app
 

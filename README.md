@@ -3,9 +3,10 @@
 Plataforma de inteligência empresarial para microempreendedores e pequenos negócios.
 Uma iniciativa da **TIentrega**.
 
-> **Estado atual: Etapa 2 concluída** — fundação, autenticação, empresas e permissões.
-> Ainda não há módulo financeiro nem interface. Plano e decisões em
-> [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
+> **Estado atual: Etapa 3 concluída** — fundação, autenticação, empresas e o módulo
+> financeiro completo (contas, categorias, lançamentos, transferências, contas a pagar e
+> a receber, dívidas). Ainda não há indicadores, previsões nem interface. Plano e decisões
+> em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 >
 > **Fase atual: uso interno da TIentrega.** O cadastro aberto está desligado; contas são
 > criadas por administradores da plataforma.
@@ -81,6 +82,20 @@ alembic downgrade -1
 
 O teste `test_models_and_migrations_are_in_sync` falha se um model for alterado sem a
 migração correspondente.
+
+## Etapa 3 — o que foi entregue
+
+Módulo financeiro sob `/api/v1/companies/{company_id}`: contas de caixa com saldo,
+categorias (sugeridas por segmento, com custo fixo/variável), lançamentos realizados,
+transferências entre contas, contas a pagar e a receber com liquidação parcial, estorno e
+cancelamento, e dívidas com geração de parcelas. Detalhes em `docs/ARQUITETURA.md` §11.
+
+Primeiro uso de uma empresa, na ordem:
+
+1. `POST /companies/{id}/categories/defaults` cria as categorias sugeridas para o segmento.
+2. `POST /companies/{id}/cash-accounts` cadastra cada lugar onde há dinheiro, com o saldo
+   inicial e a data dele.
+3. A partir daí: lançamentos, contas a pagar/receber e dívidas.
 
 ## Etapa 2 — o que foi entregue
 

@@ -7,6 +7,9 @@ Princípio central: separar o que JÁ ACONTECEU do que PODERÁ ACONTECER.
 - A liquidação de um título gera uma `FinancialTransaction` vinculada a ele.
   O valor liquidado é a soma desses lançamentos (fonte única de verdade).
 - "Vencido" não é armazenado: é derivado de `due_on` e `status`.
+- Transferência entre contas da própria empresa = dois lançamentos (saída na origem,
+  entrada no destino) com o mesmo `transfer_id`. Não é receita nem despesa: os
+  indicadores devem ignorar lançamentos com `transfer_id`.
 
 Isolamento: toda tabela possui `company_id` e UNIQUE (company_id, id). Referências
 entre tabelas usam FKs compostas, impedindo vínculos entre empresas diferentes.
@@ -47,6 +50,13 @@ class CashAccountKind(StrEnum):
     CASH = "cash"  # dinheiro físico
     BANK = "bank"  # conta bancária
     DIGITAL_WALLET = "digital_wallet"  # carteiras digitais, maquininhas
+
+
+class CostBehavior(StrEnum):
+    """Como a despesa reage ao volume de vendas. Base do ponto de equilíbrio (Etapa 4)."""
+
+    FIXED = "fixed"  # não muda com as vendas (aluguel, internet)
+    VARIABLE = "variable"  # acompanha as vendas (mercadoria, taxa de maquininha)
 
 
 class SettlementStatus(StrEnum):
@@ -103,18 +113,33 @@ class FinancialCategory(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "financial_categories"
     __table_args__ = (
         company_scoped_unique(),
+        # Alvo das FKs que exigem categoria do MESMO tipo (receita/despesa).
+        UniqueConstraint("company_id", "id", "kind"),
         UniqueConstraint("company_id", "kind", "name"),
+        # Subcategoria: mesma empresa e mesmo tipo da categoria-mãe.
         ForeignKeyConstraint(
-            ["company_id", "parent_id"],
-            ["financial_categories.company_id", "financial_categories.id"],
+            ["company_id", "parent_id", "kind"],
+            [
+                "financial_categories.company_id",
+                "financial_categories.id",
+                "financial_categories.kind",
+            ],
         ),
         CheckConstraint("parent_id IS NULL OR parent_id <> id", name="not_self_parent"),
+        CheckConstraint(
+            "cost_behavior IS NULL OR kind = 'expense'", name="cost_behavior_expense_only"
+        ),
     )
 
     company_id: Mapped[uuid.UUID] = _company_fk()
     parent_id: Mapped[uuid.UUID | None]
     name: Mapped[str] = mapped_column(String(100))
     kind: Mapped[EntryKind] = mapped_column(str_enum(EntryKind, "kind"))
+    cost_behavior: Mapped[CostBehavior | None] = mapped_column(
+        str_enum(CostBehavior, "cost_behavior")
+    )
+    # Categoria em uso não é excluída: é arquivada, preservando o histórico.
+    is_active: Mapped[bool] = mapped_column(default=True, server_default="true")
 
 
 class _ScheduledEntryColumns:
@@ -206,9 +231,15 @@ class AccountPayable(_ScheduledEntryColumns, UUIDPrimaryKeyMixin, TimestampMixin
     __table_args__ = (
         *_scheduled_entry_table_args("accounts_payable"),
         ForeignKeyConstraint(["company_id", "debt_id"], ["debts.company_id", "debts.id"]),
+        UniqueConstraint("debt_id", "installment_number"),
+        CheckConstraint(
+            "installment_number IS NULL OR (debt_id IS NOT NULL AND installment_number > 0)",
+            name="installment_requires_debt",
+        ),
     )
 
     debt_id: Mapped[uuid.UUID | None] = mapped_column(index=True)
+    installment_number: Mapped[int | None]
 
 
 class AccountReceivable(_ScheduledEntryColumns, UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -226,9 +257,14 @@ class FinancialTransaction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             ["company_id", "cash_account_id"],
             ["cash_accounts.company_id", "cash_accounts.id"],
         ),
+        # Inclui `kind`: o banco recusa receita em categoria de despesa e vice-versa.
         ForeignKeyConstraint(
-            ["company_id", "category_id"],
-            ["financial_categories.company_id", "financial_categories.id"],
+            ["company_id", "category_id", "kind"],
+            [
+                "financial_categories.company_id",
+                "financial_categories.id",
+                "financial_categories.kind",
+            ],
         ),
         ForeignKeyConstraint(
             ["company_id", "payable_id"],
@@ -246,7 +282,13 @@ class FinancialTransaction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "AND (receivable_id IS NULL OR kind = 'income')",
             name="settlement_kind_matches",
         ),
+        CheckConstraint(
+            "transfer_id IS NULL "
+            "OR (category_id IS NULL AND payable_id IS NULL AND receivable_id IS NULL)",
+            name="transfer_is_not_income_or_expense",
+        ),
         Index("ix_financial_transactions_company_id_occurred_on", "company_id", "occurred_on"),
+        Index("ix_financial_transactions_transfer_id", "transfer_id"),
         Index("ix_financial_transactions_payable_id", "payable_id"),
         Index("ix_financial_transactions_receivable_id", "receivable_id"),
     )
@@ -256,6 +298,7 @@ class FinancialTransaction(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     category_id: Mapped[uuid.UUID | None]
     payable_id: Mapped[uuid.UUID | None]
     receivable_id: Mapped[uuid.UUID | None]
+    transfer_id: Mapped[uuid.UUID | None]
     kind: Mapped[EntryKind] = mapped_column(str_enum(EntryKind, "kind"))
     # Sempre positivo; o sentido é dado por `kind`. Evita ambiguidade de sinal.
     amount: Mapped[Money]
