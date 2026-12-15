@@ -5,6 +5,7 @@ aplicação entra nesta suíte. Uma rota nova (ex.: lançamentos na Etapa 3) que
 o contexto de empresa faz estes testes falharem sem precisar ser lembrada aqui.
 """
 
+import re
 import uuid
 
 import pytest
@@ -29,6 +30,8 @@ def _company_routes() -> list[tuple[str, str]]:
         for method in sorted(operations)
     ]
     assert routes, "Nenhuma rota de empresa encontrada"
+    unfilled = [p for _, p in routes if re.search(r"\{(?![a-z_]+_id\})", p)]
+    assert not unfilled, f"Parâmetro de caminho sem sufixo _id: {unfilled}"
     return routes
 
 
@@ -36,9 +39,13 @@ COMPANY_ROUTES = _company_routes()
 
 
 def _fill(path: str, company_id: uuid.UUID, membership_id: uuid.UUID) -> str:
-    return path.replace("{company_id}", str(company_id)).replace(
-        "{membership_id}", str(membership_id)
-    )
+    """Preenche {company_id} e {membership_id}; qualquer outro id vira um UUID válido.
+
+    Com ids válidos a requisição chega ao contexto de empresa, que é o que se testa.
+    """
+    path = path.replace("{company_id}", str(company_id))
+    path = path.replace("{membership_id}", str(membership_id))
+    return re.sub(r"\{[a-z_]+_id\}", lambda _: str(uuid.uuid4()), path)
 
 
 @pytest.fixture

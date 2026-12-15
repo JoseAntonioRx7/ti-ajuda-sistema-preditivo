@@ -10,6 +10,7 @@
 
 import os
 from collections.abc import Iterator
+from typing import TYPE_CHECKING
 
 # Precisa acontecer antes de qualquer import de `app`, pois as configurações são cacheadas.
 os.environ["TIAJUDA_ENVIRONMENT"] = "test"
@@ -35,6 +36,9 @@ from alembic import command
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.main import create_app
+
+if TYPE_CHECKING:
+    from tests.financial_api import FinancialScenario
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
@@ -95,3 +99,10 @@ def app(db_session: Session) -> FastAPI:
 def client(app: FastAPI) -> Iterator[TestClient]:
     with TestClient(app) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def fin(client: TestClient, db_session: Session) -> "FinancialScenario":
+    from tests.financial_api import build_scenario
+
+    return build_scenario(client, db_session)

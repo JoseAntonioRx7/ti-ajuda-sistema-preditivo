@@ -103,7 +103,7 @@ modules/<modulo>/
   router.py      # endpoints; só traduz HTTP ↔ serviço
 ```
 
-Arquivos só são criados quando houver conteúdo. Módulos sem endpoints ainda (ex.: `financial`) têm apenas `models.py`.
+Arquivos só são criados quando houver conteúdo. O módulo `financial` é grande demais para um `service.py` e um `router.py` únicos: tem `services/` e `routers/` com um arquivo por assunto (contas, categorias, lançamentos, títulos, dívidas), mantendo um único `repository.py` e um único `schemas.py`.
 
 ---
 
@@ -299,7 +299,8 @@ tiajuda/
     │   ├── env.py
     │   └── versions/
     │       ├── 0001_initial_schema.py
-    │       └── 0002_authentication_and_platform_roles.py
+    │       ├── 0002_authentication_and_platform_roles.py
+    │       └── 0003_financial_core.py
     ├── app/
     │   ├── main.py             # create_app()
     │   ├── cli.py              # create-admin
@@ -321,6 +322,11 @@ tiajuda/
     │       ├── users/
     │       ├── companies/      # + permissions.py e dependencies.py (contexto de empresa)
     │       ├── financial/
+    │       │   ├── models.py · schemas.py · repository.py
+    │       │   ├── default_categories.py  # categorias sugeridas por segmento
+    │       │   ├── common.py              # "hoje" no fuso da empresa, auditoria
+    │       │   ├── services/              # accounts, categories, transactions, titles, debts
+    │       │   └── routers/               # idem + presenters.py
     │       └── audit/
     └── tests/
         ├── conftest.py
@@ -332,7 +338,7 @@ tiajuda/
         └── test_config.py
 ```
 
-Módulos futuros (`authentication`, `indicators`, `analytics`, `predictive_engine`, `recommendations`, `ai`, `reports`) entram na etapa em que tiverem código. Pastas vazias não comunicam arquitetura; código comunica.
+Módulos futuros (`indicators`, `analytics`, `predictive_engine`, `recommendations`, `ai`, `reports`) entram na etapa em que tiverem código. Pastas vazias não comunicam arquitetura; código comunica.
 
 ---
 
@@ -375,6 +381,8 @@ Módulos futuros (`authentication`, `indicators`, `analytics`, `predictive_engin
 | 5 | Envio de dados empresariais a provedor de LLM | LGPD, confidencialidade | Consentimento por empresa, envio só de agregados (sem nomes de clientes/fornecedores), registro da finalidade, adaptador permite provedor alternativo |
 | 6 | Usuário interpretar "resultado simplificado" como lucro | Decisões erradas | Nome, descrição e limitação explícitos em cada indicador (exigência da Etapa 4) |
 | 7 | Escopo amplo para um time pequeno | Atraso, dispersão | Entregas por etapa com testes; módulos criados sob demanda |
+| 8 | Autogenerate do Alembic ignora CHECK constraints | Regra de negócio criada no model mas ausente no banco | `test_check_constraints_match_models` compara as CHECKs dos models com as do banco. Aconteceu de fato nas migrações 0002 e 0003 |
+| 9 | Parcelas de dívida misturam amortização e juros | Indicadores tratarem pagamento de principal como despesa operacional | Na Etapa 4, lançamentos ligados a parcelas (`payable.debt_id`) entram como fluxo de financiamento, não como despesa operacional |
 
 ---
 
@@ -471,3 +479,92 @@ A empresa nunca fica sem owner (verificado com bloqueio de linhas, seguro contra
 | PATCH/DELETE | `/api/v1/companies/{company_id}/members/{membership_id}` | Conforme §10.3 |
 
 **Próxima etapa (3):** módulo financeiro — contas de caixa, categorias (com conjunto inicial por segmento), receitas e despesas, contas a pagar/receber com liquidação que gera o lançamento vinculado, e dívidas.
+
+**Correção posterior (Etapa 3):** o 422 padrão do FastAPI devolvia o valor enviado (campo `input`), inclusive senhas. `core/errors.py` passou a responder só `loc`, `msg` e `type`, e há teste de regressão.
+
+---
+
+## 11. Etapa 3 — Módulo financeiro
+
+**Status:** ✅ concluída — 268 testes passando contra PostgreSQL 16, `ruff` e `mypy --strict` sem erros. Teste manual de ponta a ponta com a API rodando (empresa → categorias sugeridas → contas → venda → depósito no banco → aluguel pago → empréstimo parcelado), com saldos conferidos à mão.
+
+### 11.1 Por que esta etapa importa para as sugestões
+
+A TIajuda vai sugerir decisões a partir dos dados **e dos parâmetros** de cada empresa. Sugestão boa exige dado confiável. Por isso esta etapa prioriza **a qualidade do dado na entrada**, mais do que a quantidade de telas:
+
+| Decisão | O que evita | Para que serve depois |
+|---|---|---|
+| Categoria obrigatória em lançamento manual | Dados "sem categoria" que não entram em nenhuma análise | Indicadores por categoria (Etapa 4) |
+| Banco exige categoria do mesmo tipo do lançamento (FK inclui `kind`) | Receita classificada como despesa corrompendo todos os indicadores, em silêncio | Confiabilidade de margens e resultados |
+| `cost_behavior` (fixo/variável) nas categorias de despesa | — | Ponto de equilíbrio e "quanto preciso vender" (Etapa 4) |
+| Transferência entre contas como operação própria (`transfer_id`) | Depósito do caixa no banco virar "despesa + receita" e inflar o faturamento | Faturamento real para previsões |
+| Datas no futuro recusadas em lançamentos | Mistura de previsto com realizado | Regime de caixa coerente (§2) |
+| Data anterior ao saldo inicial da conta recusada | Saldo histórico impossível de reconstruir | Séries temporais de saldo (Etapa 5) |
+| "Hoje" calculado no fuso da empresa | Lançamento das 22h cair no dia seguinte (UTC) | Agregações diárias e mensais corretas |
+| Categorias sugeridas por segmento | Cada empresa classificar de um jeito | Comparações e modelos que reaproveitam padrões entre empresas |
+
+### 11.2 Regras de negócio
+
+**Contas de caixa.** Saldo = saldo inicial + entradas − saídas, calculado na consulta (nunca armazenado). Pode ser negativo (cheque especial). Contas não são excluídas, são desativadas; uma conta desativada não recebe novos lançamentos.
+
+**Categorias.** Dois níveis no máximo (categoria → subcategoria, do mesmo tipo). Categoria em uso não é excluída: é arquivada e deixa de aceitar novos lançamentos, mas o histórico mantém o significado. `POST /categories/defaults` é idempotente.
+
+**Lançamentos.** Têm quatro origens (`manual`, `payable`, `receivable`, `transfer`). Só os manuais são editados diretamente. Os demais são desfeitos com `DELETE`, que estorna a liquidação (o título é reaberto) ou desfaz as duas pernas da transferência. Isso garante que o status dos títulos e o par da transferência nunca fiquem incoerentes.
+
+**Contas a pagar/receber.** Um único código atende às duas (`TitleSpec`).
+
+| Operação | Regra |
+|---|---|
+| Liquidar | Total ou parcial; gera o lançamento vinculado; não pode ultrapassar o que falta; bloqueio de linha (`FOR UPDATE`) contra liquidações simultâneas |
+| Estornar | `DELETE` no lançamento de liquidação; status recalculado |
+| Cancelar | Sem pagamentos: `cancelled`. Com pagamento parcial: o valor passa a ser o já pago e o título fica quitado (o restante foi perdoado ou renegociado) |
+| Alterar valor | Nunca abaixo do já liquidado; status recalculado |
+| Excluir | Só sem liquidações |
+| Vencido | Derivado: em aberto e vencimento < hoje (fuso da empresa). Filtro `status=overdue` |
+
+**Dívidas.** Com `schedule`, as parcelas viram contas a pagar mensais (dia ajustado ao fim do mês: 31/01 → 28/02). Saldo devedor = soma do que falta pagar nas parcelas, ou o saldo informado pelo usuário (com data), ou "desconhecido". O sistema não inventa saldo. O status alterna sozinho entre `active` e `settled` conforme as parcelas são pagas ou estornadas. `renegotiated` e `cancelled` são decisões do usuário.
+
+### 11.3 Permissões
+
+| Ação | viewer | member | admin | owner |
+|---|:-:|:-:|:-:|:-:|
+| Consultar tudo | ✓ | ✓ | ✓ | ✓ |
+| Lançamentos, transferências, títulos, liquidações, dívidas, categorias | | ✓ | ✓ | ✓ |
+| Contas de caixa (estrutura e saldo inicial) | | | ✓ | ✓ |
+
+Contas de caixa ficam com admin+ porque alterar o saldo inicial muda todo o histórico de saldos.
+
+### 11.4 Isolamento
+
+- **Caminho:** `tests/test_company_isolation_api.py` descobre automaticamente as rotas `{company_id}` (agora 41). Toda rota financeira responde 404 a quem não participa da empresa.
+- **Id alheio no caminho da própria empresa** (`/companies/B/transactions/<id de A>`): 404 em todos os recursos (`tests/test_financial_isolation_api.py`).
+- **Id alheio no corpo** (conta, categoria ou categoria-mãe de A num lançamento, transferência ou título de B): 422 com a mesma mensagem de "não encontrado".
+- **Banco:** as FKs compostas continuam como última barreira.
+- **Verificado por mutação:** removendo o filtro `company_id` de `get_transaction`, a suíte falha.
+
+### 11.5 Endpoints (prefixo `/api/v1/companies/{company_id}`)
+
+| Recurso | Rotas |
+|---|---|
+| Contas de caixa | `GET/POST /cash-accounts` · `GET/PATCH /cash-accounts/{cash_account_id}` |
+| Categorias | `GET/POST /categories` · `POST /categories/defaults` · `GET/PATCH/DELETE /categories/{category_id}` |
+| Lançamentos | `GET/POST /transactions` (filtros: período, tipo, conta, categoria, `include_transfers`; paginado) · `GET/PATCH/DELETE /transactions/{transaction_id}` |
+| Transferências | `POST /transfers` |
+| A pagar / a receber | `GET/POST /payables` · `GET/PATCH/DELETE /payables/{title_id}` · `POST /payables/{title_id}/settle` · `POST /payables/{title_id}/cancel` — idem em `/receivables` |
+| Dívidas | `GET/POST /debts` · `GET/PATCH/DELETE /debts/{debt_id}` |
+
+Dinheiro trafega como texto com duas casas (`"1500.00"`), nunca como número de ponto flutuante.
+
+### 11.6 Fora da Etapa 3, de propósito
+
+- **Importação de extrato (OFX/CSV):** é o maior redutor de atrito para o uso real, mas depende de conciliação (evitar duplicar o que já foi lançado). Candidata forte logo após a Etapa 4, conforme o uso interno mostrar a necessidade.
+- **Recorrências** (aluguel todo mês): resolvível hoje cadastrando os títulos. Automatizar exige um job agendado, que ainda não existe.
+- **Anexos** (comprovantes): exige armazenamento de arquivos.
+
+### 11.7 Próxima etapa (4): indicadores e parâmetros da empresa
+
+Proposta, a validar antes de implementar:
+
+1. **Parâmetros da empresa** (tabela `company_financial_settings`): reserva mínima de caixa desejada (em dias de despesa ou valor), meta de margem, limite aceitável de comprometimento com dívidas, dia de fechamento do mês. São esses parâmetros que tornam a sugestão **pessoal**: o mesmo número é alerta para uma empresa e normal para outra.
+2. **Indicadores** como funções puras sobre os dados desta etapa: saldo total, entradas/saídas por período e categoria, resultado de caixa (com a ressalva de que não é lucro contábil), margem de contribuição e ponto de equilíbrio (via `cost_behavior`), prazo médio de recebimento e pagamento, inadimplência, comprometimento com dívidas, dias de caixa. Cada indicador sai com fórmula, período, cobertura dos dados e limitações.
+3. **Portão de qualidade de dados:** meses sem lançamentos, categorias "Outras" com peso excessivo, contas sem saldo inicial confiável. O sistema aponta o problema em vez de calcular sobre dado ruim.

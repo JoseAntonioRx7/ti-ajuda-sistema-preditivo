@@ -217,3 +217,89 @@ def test_category_name_is_unique_per_company_and_kind(db_session: Session) -> No
         FinancialCategory(company_id=company.id, name="Energia", kind=EntryKind.EXPENSE),
         "uq_financial_categories_company_id_kind_name",
     )
+
+
+# --- Etapa 3: garantias no banco, independentes do serviço ----------------------------
+
+
+def _manual_transaction(company: Company, account_id: object, **extra: object) -> object:
+    from app.modules.financial.models import FinancialTransaction
+
+    defaults: dict[str, object] = {
+        "kind": EntryKind.INCOME,
+        "amount": Decimal("10.00"),
+        "occurred_on": date(2026, 3, 1),
+        "description": "Fictício",
+    }
+    return FinancialTransaction(
+        company_id=company.id, cash_account_id=account_id, **(defaults | extra)
+    )
+
+
+def test_db_rejects_income_in_expense_category(db_session: Session) -> None:
+    company = factories.make_company(db_session)
+    account = factories.make_cash_account(db_session, company)
+    expense = factories.make_category(db_session, company, EntryKind.EXPENSE)
+    _assert_rejected(
+        db_session,
+        _manual_transaction(company, account.id, category_id=expense.id),  # type: ignore[arg-type]
+        "fk_financial_transactions_company_id_category_id_kind",
+    )
+
+
+def test_db_rejects_subcategory_of_other_kind(db_session: Session) -> None:
+    company = factories.make_company(db_session)
+    income = factories.make_category(db_session, company, EntryKind.INCOME, "Vendas")
+    _assert_rejected(
+        db_session,
+        FinancialCategory(
+            company_id=company.id, parent_id=income.id, name="Aluguel", kind=EntryKind.EXPENSE
+        ),
+        "fk_financial_categories_company_id_parent_id_kind",
+    )
+
+
+def test_db_rejects_transfer_with_category(db_session: Session) -> None:
+    import uuid
+
+    company = factories.make_company(db_session)
+    account = factories.make_cash_account(db_session, company)
+    income = factories.make_category(db_session, company, EntryKind.INCOME, "Vendas")
+    _assert_rejected(
+        db_session,
+        _manual_transaction(  # type: ignore[arg-type]
+            company, account.id, category_id=income.id, transfer_id=uuid.uuid4()
+        ),
+        "ck_financial_transactions_transfer_is_not_income_or_expense",
+    )
+
+
+def test_db_rejects_cost_behavior_on_income_category(db_session: Session) -> None:
+    from app.modules.financial.models import CostBehavior
+
+    company = factories.make_company(db_session)
+    _assert_rejected(
+        db_session,
+        FinancialCategory(
+            company_id=company.id,
+            name="Vendas",
+            kind=EntryKind.INCOME,
+            cost_behavior=CostBehavior.FIXED,
+        ),
+        "ck_financial_categories_cost_behavior_expense_only",
+    )
+
+
+def test_db_rejects_installment_number_without_debt(db_session: Session) -> None:
+    company = factories.make_company(db_session)
+    _assert_rejected(
+        db_session,
+        AccountPayable(
+            company_id=company.id,
+            description="Parcela solta",
+            amount=Decimal("10.00"),
+            due_on=date(2026, 5, 1),
+            installment_number=1,
+        ),
+        "ck_accounts_payable_installment_requires_debt",
+    )

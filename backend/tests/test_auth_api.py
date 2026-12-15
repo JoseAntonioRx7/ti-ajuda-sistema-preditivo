@@ -238,3 +238,17 @@ def test_request_id_is_returned_and_audited(client: TestClient, db_session: Sess
         select(AuditLog).where(AuditLog.action == AuditAction.LOGIN, AuditLog.entity_id == user.id)
     )
     assert entry is not None and entry.request_id == "req-teste-123456"
+
+
+def test_validation_errors_never_echo_submitted_values(client: TestClient) -> None:
+    """O 422 padrão do FastAPI devolve o valor enviado (`input`), inclusive senhas."""
+    secret = "senha-que-nao-pode-voltar-" + "x" * 150
+    response = client.post(
+        f"{API}/auth/login", json={"email": "alguem@tientrega-teste.com.br", "password": secret}
+    )
+    assert response.status_code == 422
+    assert "senha-que-nao-pode-voltar" not in response.text
+    body = response.json()
+    assert body["code"] == "validation_error"
+    assert body["detail"][0]["loc"] == ["body", "password"]
+    assert set(body["detail"][0]) == {"loc", "msg", "type"}
