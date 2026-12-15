@@ -2,7 +2,7 @@
 
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import Engine, inspect
+from sqlalchemy import CheckConstraint, Engine, inspect, text
 
 from alembic import command
 from app.db.registry import Base
@@ -34,3 +34,28 @@ def test_downgrade_and_upgrade_roundtrip(engine: Engine) -> None:
             assert "financial_transactions" in inspect(conn).get_table_names()
         finally:
             trans.rollback()
+
+
+def test_check_constraints_match_models(engine: Engine) -> None:
+    """O autogenerate do Alembic IGNORA CHECK constraints: uma CHECK criada, renomeada ou
+    removida no model sem migração passaria pelo teste de sincronia acima.
+
+    Compara os nomes. Mudanças só na expressão exigem teste de comportamento próprio.
+    """
+    expected = {
+        str(constraint.name)
+        for table in Base.metadata.tables.values()
+        for constraint in table.constraints
+        if isinstance(constraint, CheckConstraint)
+    }
+    with engine.connect() as conn:
+        actual = set(
+            conn.scalars(
+                text(
+                    "SELECT c.conname FROM pg_constraint c "
+                    "JOIN pg_namespace n ON n.oid = c.connamespace "
+                    "WHERE c.contype = 'c' AND n.nspname = 'public'"
+                )
+            )
+        )
+    assert expected == actual, f"models: {expected - actual}; banco: {actual - expected}"
