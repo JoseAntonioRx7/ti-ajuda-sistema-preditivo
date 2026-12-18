@@ -192,3 +192,19 @@
   color: var(--ink-inverse);
   font-weight: 650;
 }
+.pickerFooter {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.accountLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  text-decoration: none;
+}
+.accountLink:hover {
+  color: var(--ink);
+}

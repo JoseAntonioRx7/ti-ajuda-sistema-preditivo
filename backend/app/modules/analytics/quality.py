@@ -16,6 +16,7 @@ from enum import StrEnum
 from app.modules.analytics.catalog import FLOW_CODES, PERIOD_CODES, Code
 from app.modules.analytics.facts import PeriodFacts, PositionFacts
 from app.modules.analytics.periods import months_between
+from app.modules.analytics.text import plural
 
 # Abaixo disso, converter para "por mês" multiplica contas mensais (um aluguel pago em
 # 10 dias de registro viraria três aluguéis por mês).
@@ -96,8 +97,9 @@ def check(period: PeriodFacts, position: PositionFacts) -> list[Issue]:
             issues.append(
                 Issue(
                     "short_history",
-                    f"O período tem só {effective.days} dia(s) de registros. Valores "
-                    f"mensais exigem pelo menos {MIN_HISTORY_DAYS} dias.",
+                    f"Há só {effective.days} {plural(effective.days, 'dia', 'dias')} de "
+                    f"registros; os valores mensais precisam de {MIN_HISTORY_DAYS}. Faltam "
+                    f"{MIN_HISTORY_DAYS - effective.days}.",
                     blocks=frozenset(
                         {Code.BREAK_EVEN, Code.BREAK_EVEN_WITH_DEBT, Code.DAYS_OF_CASH}
                     ),
@@ -175,8 +177,11 @@ def check(period: PeriodFacts, position: PositionFacts) -> list[Issue]:
         issues.append(
             Issue(
                 "debt_balance_unknown",
-                f"{position.debts.unknown_count} dívida(s) ativa(s) sem parcelas nem saldo "
-                "informado ficaram fora do saldo devedor. Informe o saldo atual delas.",
+                f"{position.debts.unknown_count} "
+                f"{plural(position.debts.unknown_count, 'dívida ativa', 'dívidas ativas')} sem "
+                "parcelas nem saldo informado "
+                f"{plural(position.debts.unknown_count, 'ficou', 'ficaram')} fora do saldo "
+                "devedor. Informe o saldo atual.",
                 warns=frozenset({Code.DEBT_OUTSTANDING}),
             )
         )

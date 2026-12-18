@@ -26,6 +26,14 @@ from app.modules.analytics.text import plural as _plural
 _CENTS = Decimal("0.01")
 
 
+# Nomes dos parâmetros como o usuário os vê na tela de Parâmetros (o texto vai para a tela).
+PARAMETER_LABELS = {
+    "min_cash_reserve_days": "reserva mínima de caixa",
+    "target_operating_margin": "margem desejada",
+    "max_debt_service_ratio": "limite para parcelas de dívida",
+}
+
+
 class AlertSeverity(StrEnum):
     CRITICAL = "critical"
     WARNING = "warning"
@@ -84,7 +92,8 @@ class _Evaluator:
     def parameter[T](self, rule: str, name: str, value: T | None) -> T | None:
         if value is None:
             self.missing.append(name)
-            self.not_evaluated.append(NotEvaluated(rule, f"Parâmetro não definido: {name}."))
+            label = PARAMETER_LABELS.get(name, name)
+            self.not_evaluated.append(NotEvaluated(rule, f"Meta não definida: {label}."))
         return value
 
     def add(

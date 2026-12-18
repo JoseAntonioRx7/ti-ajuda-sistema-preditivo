@@ -7,13 +7,15 @@ import { session } from "../api/session";
 type User = Schemas["UserRead"];
 type AuthState =
   | { status: "checking"; user: null }
-  | { status: "anonymous"; user: null; expired?: boolean }
+  | { status: "anonymous"; user: null; notice?: "expired" | "password_changed" }
   | { status: "authenticated"; user: User };
 
 type AuthContextValue = {
   state: AuthState;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** Encerra a sessão local depois que a API já a encerrou (ex.: troca de senha). */
+  endSession: (notice: "password_changed") => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -39,7 +41,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () =>
       session.onExpired(() => {
         queryClient.clear();
-        setState({ status: "anonymous", user: null, expired: true });
+        setState({ status: "anonymous", user: null, notice: "expired" });
       }),
     [queryClient],
   );
@@ -60,7 +62,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [queryClient]);
 
-  const value = useMemo(() => ({ state, login, logout }), [state, login, logout]);
+  const endSession = useCallback(
+    (notice: "password_changed") => {
+      session.clear();
+      queryClient.clear();
+      setState({ status: "anonymous", user: null, notice });
+    },
+    [queryClient],
+  );
+
+  const value = useMemo(() => ({ state, login, logout, endSession }), [state, login, logout, endSession]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

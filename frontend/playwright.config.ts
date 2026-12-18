@@ -20,6 +20,9 @@ export default defineConfig({
     locale: "pt-BR",
     timezoneId: "America/Sao_Paulo",
     trace: "off",
+    // Para testar a pilha de produção local (deploy/, domínio localhost com certificado
+    // do próprio Caddy). Nunca ligue contra um servidor de verdade.
+    ignoreHTTPSErrors: process.env.TIAJUDA_E2E_IGNORE_HTTPS === "1",
   },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"] } },

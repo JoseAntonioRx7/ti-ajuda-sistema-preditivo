@@ -30,6 +30,9 @@
 td[data-kind="income"] {
   color: var(--good-text);
 }
+td[data-kind="negative"] {
+  color: var(--critical-text);
+}
 .actionsCell {
   text-align: right;
   white-space: nowrap;

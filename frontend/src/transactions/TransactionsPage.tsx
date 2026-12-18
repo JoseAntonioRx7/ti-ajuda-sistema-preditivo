@@ -271,7 +271,7 @@ export function TransactionsPage() {
                   <th className={tableClass.num}>Valor</th>
                   {canWrite && (
                     <th>
-                      <span className="sr-only">Ações</span>
+                      <span className="visually-hidden">Ações</span>
                     </th>
                   )}
                 </tr>

@@ -41,8 +41,11 @@ export function LoginPage() {
         <h1 className={s.title}>Entrar</h1>
         <p className={s.subtitle}>Decisões do seu negócio com base nos seus números.</p>
 
-        {state.status === "anonymous" && state.expired && (
+        {state.status === "anonymous" && state.notice === "expired" && (
           <Notice tone="info">Sua sessão terminou. Entre de novo para continuar.</Notice>
+        )}
+        {state.status === "anonymous" && state.notice === "password_changed" && (
+          <Notice tone="info">Senha alterada. Entre com a nova senha.</Notice>
         )}
         {error && <Notice tone="critical">{error}</Notice>}
 

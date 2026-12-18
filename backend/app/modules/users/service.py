@@ -99,6 +99,33 @@ def change_password(
     session.commit()
 
 
+def reset_password(session: Session, user: User, *, new_password: str) -> None:
+    """Redefinição feita por um administrador (linha de comando), sem a senha atual.
+
+    Encerra todas as sessões e desbloqueia a conta. Fica na auditoria sem autor: quem
+    roda o comando tem acesso ao servidor, não a uma conta do sistema.
+    """
+    try:
+        check_password_policy(new_password, user.email)
+    except ValueError as exc:
+        raise BusinessRuleError(str(exc)) from exc
+
+    user.password_hash = hash_password(new_password)
+    user.credentials_version += 1
+    user.failed_login_attempts = 0
+    user.locked_until = None
+    sessions.revoke_all_for_user(session, user.id)
+    audit.record(
+        session,
+        action=AuditAction.PASSWORD_CHANGE,
+        entity_type="user",
+        entity_id=user.id,
+        actor_user_id=None,
+        changes={"reset_by": "cli"},
+    )
+    session.commit()
+
+
 def set_active(session: Session, target: User, *, is_active: bool, actor: User) -> User:
     """Ativa/desativa uma conta. Desativar encerra todas as sessões imediatamente."""
     if target.id == actor.id and not is_active:

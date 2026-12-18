@@ -1,0 +1,101 @@
+# Produção do TIajuda num servidor só (VPS com Docker). Passo a passo: docs/IMPLANTACAO.md.
+#   cd deploy && cp .env.example .env   # preencha os valores
+#   docker compose up -d --build
+name: tiajuda
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-api-env: &api-env
+  TIAJUDA_ENVIRONMENT: production
+  TIAJUDA_LOG_LEVEL: INFO
+  TIAJUDA_DATABASE_URL: postgresql+psycopg://tiajuda:${POSTGRES_PASSWORD}@db:5432/tiajuda
+  TIAJUDA_JWT_SECRET_KEY: ${TIAJUDA_JWT_SECRET_KEY:?defina TIAJUDA_JWT_SECRET_KEY no .env}
+  TIAJUDA_REFRESH_COOKIE_SECURE: "true"
+  TIAJUDA_ALLOW_PUBLIC_SIGNUP: "false"
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tiajuda
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: tiajuda
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tiajuda -d tiajuda"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  # Aplica as migrações e termina. A API só sobe depois que ele termina sem erro.
+  migrate:
+    build: ../backend
+    image: tiajuda-api
+    command: ["alembic", "upgrade", "head"]
+    environment: *api-env
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    logging: *logging
+
+  api:
+    build: ../backend
+    image: tiajuda-api
+    restart: unless-stopped
+    environment: *api-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    logging: *logging
+
+  web:
+    build: ../frontend
+    image: tiajuda-web
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      TIAJUDA_DOMAIN: ${TIAJUDA_DOMAIN:?defina TIAJUDA_DOMAIN no .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    logging: *logging
+
+  backup:
+    image: postgres:16
+    restart: unless-stopped
+    entrypoint: ["sh", "/backup.sh"]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
