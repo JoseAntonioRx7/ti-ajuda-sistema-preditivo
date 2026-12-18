@@ -3,10 +3,11 @@
 Plataforma de inteligência empresarial para microempreendedores e pequenos negócios.
 Uma iniciativa da **TIentrega**.
 
-> **Estado atual: Etapa 6 concluída**: fundação, autenticação, empresas, módulo
+> **Estado atual: Etapa 7 concluída**: fundação, autenticação, empresas, módulo
 > financeiro, indicadores (com qualidade dos dados, parâmetros e alertas), projeção de
-> caixa de até 90 dias e sugestões calculadas com registro das decisões. Ainda não há
-> interface (Etapa 7). Plano e decisões em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
+> caixa de até 90 dias, sugestões calculadas com registro das decisões e a **interface
+> web** (painel, lançamentos, contas a pagar e a receber, parâmetros). Plano e decisões em
+> [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 >
 > **Fase atual: uso interno da TIentrega.** O cadastro aberto está desligado; contas são
 > criadas por administradores da plataforma.
@@ -15,6 +16,7 @@ Uma iniciativa da **TIentrega**.
 
 - Python 3.12+
 - PostgreSQL 16 (local ou via Docker)
+- Node.js 22.12+ (interface web)
 
 ## Primeiros passos
 
@@ -42,6 +44,31 @@ python -m app.cli create-admin --email voce@tientrega.com.br --name "Seu Nome"
 uvicorn app.main:app --reload
 ```
 
+### Interface web
+
+Com a API rodando em `localhost:8000`, em outro terminal:
+
+```bash
+cd frontend
+npm ci
+npm run dev        # http://localhost:5173
+```
+
+O Vite repassa `/api` para a API (`TIAJUDA_API_URL` muda o endereço). Navegador e API
+ficam na mesma origem, então o cookie de renovação funciona sem CORS. Em produção, sirva
+`frontend/dist` (gerado por `npm run build`) e a API no mesmo domínio.
+
+### Empresa de demonstração
+
+Para ver o painel com dados (180 dias de uma padaria fictícia, contas, uma dívida e
+parâmetros), crie um usuário e a empresa de demonstração. A senha é pedida no terminal.
+O comando se recusa a rodar com `TIAJUDA_ENVIRONMENT=production`.
+
+```bash
+cd backend
+python -m app.cli seed-demo --email demo@tientrega.com.br --name "Demonstração"
+```
+
 ### Fluxo de autenticação (para o frontend)
 
 1. `POST /api/v1/auth/login` → `access_token` no corpo (guarde **só em memória**) e
@@ -65,7 +92,40 @@ ruff format .     # formatação
 mypy app tests    # tipagem estrita
 ```
 
-Os testes **apagam e recriam** o schema do banco de teste. Por segurança, o nome do banco
+```bash
+cd frontend
+npm run typecheck  # TypeScript estrito
+npm test           # testes de unidade (Vitest)
+npm run build      # build de produção
+```
+
+Teste de ponta a ponta (Playwright, contra a API de verdade): entra, registra uma
+entrada, confere o saldo do painel e exclui o lançamento. Precisa da API rodando e de um
+usuário com a empresa de demonstração:
+
+```bash
+cd frontend
+export TIAJUDA_E2E_EMAIL=demo@tientrega.com.br
+read -rs TIAJUDA_E2E_PASSWORD && export TIAJUDA_E2E_PASSWORD
+npm run e2e -- --trace off
+```
+
+A CI roda os três conjuntos (backend, frontend e ponta a ponta) em cada pull request.
+
+### Contrato entre API e interface
+
+Os tipos do frontend (`frontend/src/api/schema.d.ts`) são gerados do OpenAPI da API.
+Depois de mudar um schema ou uma rota:
+
+```bash
+cd backend && python -m app.cli export-openapi ../frontend/src/api/openapi.json
+cd ../frontend && npm run api:types
+```
+
+O teste `test_frontend_api_contract_is_up_to_date` falha se o contrato salvo ficar
+desatualizado, e o `npm run typecheck` aponta as telas afetadas.
+
+Os testes do backend **apagam e recriam** o schema do banco de teste. Por segurança, o nome do banco
 precisa terminar com `_test`. Para usar outro endereço, exporte no shell:
 
 ```bash
@@ -82,6 +142,24 @@ alembic downgrade -1
 
 O teste `test_models_and_migrations_are_in_sync` falha se um model for alterado sem a
 migração correspondente.
+
+## Etapa 7 — o que foi entregue
+
+A interface web em `frontend/` (React, TypeScript, Vite):
+
+- **Painel:** saldo de hoje e quantos dias ele cobre, resultado e margem do período,
+  valores a receber e a pagar; gráfico do saldo projetado (30, 60 ou 90 dias) com a
+  margem de erro medida no histórico, a linha da reserva mínima e a opção de ver em
+  tabela; sugestões com as opções calculadas e os botões "Vou seguir", "Já fiz" e
+  "Não se aplica" (com motivo), que gravam a decisão no diagnóstico do dia.
+- **Lançamentos:** lista filtrável, novo lançamento (a categoria mostra a natureza:
+  operação, dívidas, sócios ou investimento) e exclusão ou estorno com confirmação.
+- **Contas a pagar e a receber:** em aberto, vencidas e pagas; nova conta; pagar ou
+  receber (total ou parcial).
+- **Parâmetros:** reserva mínima, margem desejada e limite de dívidas (todos veem; só
+  administradores alteram).
+
+Funciona no celular. Detalhes e decisões em `docs/ARQUITETURA.md` §15.
 
 ## Etapa 6 — o que foi entregue
 

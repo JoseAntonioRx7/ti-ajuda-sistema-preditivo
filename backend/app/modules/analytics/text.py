@@ -20,3 +20,7 @@ def day(value: date) -> str:
 def pct(ratio: Decimal) -> str:
     """0.1234 -> 12,3%."""
     return f"{(ratio * 100).quantize(Decimal('0.1'), ROUND_HALF_UP)}%".replace(".", ",")
+
+
+def plural(count: int, one: str, many: str) -> str:
+    return one if count == 1 else many

@@ -26,6 +26,7 @@ from app.modules.analytics.projection import (
     backtest,
     project,
 )
+from app.modules.analytics.quality import Severity
 from app.modules.financial.models import EntryKind
 
 D = Decimal
@@ -154,7 +155,10 @@ def test_double_counting_is_flagged() -> None:
     projection = project(facts, 30)
     issue = next(i for i in projection.issues if i.code == "possible_double_counting")
     assert issue.details == {"categories": "Aluguel"}
-    assert projection.status is Status.WARNING
+    assert issue.message.startswith("A categoria Aluguel tem")
+    # Informação, não ressalva: vender à vista e a prazo na mesma categoria é comum.
+    assert issue.severity is Severity.INFO
+    assert projection.status is Status.OK
 
 
 def test_early_payers_do_not_move_receivables_earlier() -> None:

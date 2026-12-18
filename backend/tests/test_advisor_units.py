@@ -51,7 +51,13 @@ def test_reserve_option_to_cut_withdrawals() -> None:
     flows = replace(FLOWS, owner_outflows=D("900.00"))  # 300/mês
     s = _advise(flows, ParameterValues(min_cash_reserve_days=90))["cash_reserve_below_target"]
     # Saídas para a reserva não mudam (retirada não é saída operacional): faltam 3.100.
-    assert "reduzir as retiradas dos sócios em R$ 300,00" in s.actions[2]
+    # 300/mês não chega aos 1.033,33/mês: suspender cobre 300 / 1.033,33 = 29,0%.
+    assert "suspender as retiradas dos sócios por 3 meses" in s.actions[2]
+    assert "cobre 29,0% do necessário" in s.actions[2]
+
+    flows = replace(FLOWS, owner_outflows=D("6000.00"))  # 2.000/mês
+    s = _advise(flows, ParameterValues(min_cash_reserve_days=90))["cash_reserve_below_target"]
+    assert "reduzir as retiradas dos sócios em R$ 1.033,33 por mês" in s.actions[2]
 
 
 def test_operating_loss_break_even_sales_or_cut() -> None:

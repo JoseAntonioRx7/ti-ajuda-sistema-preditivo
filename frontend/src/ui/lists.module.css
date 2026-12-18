@@ -1,0 +1,62 @@
+.filters {
+  display: flex;
+  gap: var(--s3);
+  flex-wrap: wrap;
+  margin-bottom: var(--s4);
+}
+.muted {
+  color: var(--ink-3);
+}
+.row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s3);
+}
+.formFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s2);
+  margin-top: var(--s2);
+}
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2);
+  padding: var(--s3);
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+td[data-kind="income"] {
+  color: var(--good-text);
+}
+.actionsCell {
+  text-align: right;
+  white-space: nowrap;
+}
+/* Celular: colunas secundárias saem da tabela e aparecem embaixo da descrição. */
+.narrowOnly,
+.narrowCell {
+  display: none;
+}
+.narrowOnly {
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+@media (max-width: 640px) {
+  .wideOnly {
+    display: none;
+  }
+  .narrowOnly {
+    display: block;
+  }
+  .narrowCell {
+    display: table-cell;
+  }
+}
+@media (max-width: 560px) {
+  .row {
+    grid-template-columns: 1fr;
+  }
+}
