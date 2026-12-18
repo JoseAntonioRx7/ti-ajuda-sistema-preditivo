@@ -12,8 +12,10 @@ from app.modules.analytics import service
 from app.modules.analytics.alerts import AlertReport
 from app.modules.analytics.indicators import Indicator, Summary
 from app.modules.analytics.periods import Period
+from app.modules.analytics.projection import ASSUMPTIONS, Projection
 from app.modules.analytics.quality import Issue
 from app.modules.analytics.schemas import (
+    AccuracyRead,
     AlertRead,
     AlertReportRead,
     CategoryBreakdownRead,
@@ -26,6 +28,8 @@ from app.modules.analytics.schemas import (
     ParametersRead,
     ParametersUpdate,
     PeriodRead,
+    ProjectionPointRead,
+    ProjectionRead,
     SummaryRead,
 )
 from app.modules.authentication.dependencies import DbSession
@@ -114,7 +118,7 @@ def read_summary(
 
 @router.get("/alerts", response_model=AlertReportRead)
 def read_alerts(ctx: CompanyAccess, db: DbSession) -> AlertReportRead:
-    """Alertas de hoje (últimos 90 dias), comparando indicadores com os parâmetros."""
+    """Alertas de hoje (últimos 90 dias) e da projeção dos próximos 90 dias."""
     return _alerts(service.alert_report(db, ctx))
 
 
@@ -175,6 +179,55 @@ def read_categories(
             for r in report.rows
         ],
     )
+
+
+def _projection(projection: Projection) -> ProjectionRead:
+    lowest = projection.lowest
+    return ProjectionRead(
+        as_of=projection.as_of,
+        horizon_days=projection.horizon_days,
+        status=projection.status.value,
+        reason=projection.reason,
+        quality=[_issue(i) for i in projection.issues],
+        assumptions=list(ASSUMPTIONS),
+        starting_balance=projection.starting_balance,
+        baseline_period=_period(projection.baseline_window),
+        baseline_daily_income=projection.baseline_daily_income,
+        baseline_daily_expense=projection.baseline_daily_expense,
+        receivables_delay_days=projection.receivables_delay_days,
+        scheduled_inflows=projection.scheduled_inflows,
+        scheduled_outflows=projection.scheduled_outflows,
+        ending_balance=projection.ending_balance,
+        lowest_balance=lowest.balance if lowest is not None else None,
+        lowest_on=lowest.day if lowest is not None else None,
+        first_negative_on=projection.first_negative_on,
+        reserve_amount=projection.reserve_amount,
+        first_below_reserve_on=projection.first_below_reserve_on,
+        accuracy=AccuracyRead(
+            backtests=projection.accuracy.backtests,
+            mean_absolute_error=projection.accuracy.mean_absolute_error,
+            mean_error=projection.accuracy.mean_error,
+        ),
+        points=[
+            ProjectionPointRead(
+                date=p.day,
+                scheduled_inflows=p.scheduled_inflows,
+                scheduled_outflows=p.scheduled_outflows,
+                baseline_net=p.baseline_net,
+                balance=p.balance,
+                low=p.low,
+                high=p.high,
+            )
+            for p in projection.points
+        ],
+    )
+
+
+@router.get("/projection", response_model=ProjectionRead)
+def read_projection(ctx: CompanyAccess, db: DbSession, horizon_days: int = 90) -> ProjectionRead:
+    """Saldo projetado dia a dia: contas agendadas + média do dia a dia, com margem de erro
+    medida no histórico da própria empresa."""
+    return _projection(service.projection(db, ctx, horizon_days))
 
 
 def _parameters(db: DbSession, ctx: CompanyAccess) -> ParametersRead:

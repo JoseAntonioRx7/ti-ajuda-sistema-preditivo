@@ -8,8 +8,10 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
+from app.core.exceptions import BusinessRuleError
 from app.modules.analytics import data
 from app.modules.analytics.alerts import AlertReport, ParameterValues, evaluate
+from app.modules.analytics.catalog import Code
 from app.modules.analytics.facts import (
     ZERO,
     DebtPosition,
@@ -20,9 +22,10 @@ from app.modules.analytics.facts import (
     ReceivablesDue,
     TitleDelay,
 )
-from app.modules.analytics.indicators import Summary, summarize
+from app.modules.analytics.indicators import Status, Summary, summarize
 from app.modules.analytics.models import FinancialParameters
 from app.modules.analytics.periods import Period, month_start, months_between, resolve
+from app.modules.analytics.projection import HORIZONS, Projection, ProjectionFacts, project
 from app.modules.analytics.schemas import ParametersUpdate
 from app.modules.audit import service as audit
 from app.modules.audit.models import AuditAction
@@ -117,19 +120,80 @@ def summary(session: Session, ctx: CompanyContext, start: date | None, end: date
     )
 
 
-def alert_report(session: Session, ctx: CompanyContext) -> AlertReport:
-    """Alertas de hoje, sobre a janela padrão (últimos 90 dias)."""
+def _parameter_values(session: Session, ctx: CompanyContext) -> ParameterValues:
     params = get_parameters(session, ctx)
-    values = (
-        ParameterValues(
-            min_cash_reserve_days=params.min_cash_reserve_days,
-            target_operating_margin=params.target_operating_margin,
-            max_debt_service_ratio=params.max_debt_service_ratio,
-        )
-        if params is not None
-        else ParameterValues()
+    if params is None:
+        return ParameterValues()
+    return ParameterValues(
+        min_cash_reserve_days=params.min_cash_reserve_days,
+        target_operating_margin=params.target_operating_margin,
+        max_debt_service_ratio=params.max_debt_service_ratio,
     )
-    return evaluate(summary(session, ctx, None, None), values)
+
+
+def alert_report(session: Session, ctx: CompanyContext) -> AlertReport:
+    """Alertas de hoje (últimos 90 dias) e da projeção dos próximos 90 dias."""
+    params = _parameter_values(session, ctx)
+    current = summary(session, ctx, None, None)
+    ahead = _project(session, ctx, current, params, horizon=90)
+    return evaluate(current, params, ahead)
+
+
+# --- Projeção de caixa ----------------------------------------------------------------
+
+
+def projection(session: Session, ctx: CompanyContext, horizon: int) -> Projection:
+    if horizon not in HORIZONS:
+        allowed = ", ".join(str(h) for h in HORIZONS)
+        raise BusinessRuleError(f"O horizonte da projeção deve ser de {allowed} dias.")
+    current = summary(session, ctx, None, None)
+    return _project(session, ctx, current, _parameter_values(session, ctx), horizon)
+
+
+def _project(
+    session: Session,
+    ctx: CompanyContext,
+    current: Summary,
+    params: ParameterValues,
+    horizon: int,
+) -> Projection:
+    """Usa o resumo dos últimos 90 dias para o atraso médio e o ritmo de saídas."""
+    company_id = ctx.company_id
+    today = current.as_of
+    accounts = data.accounts(session, company_id)
+    tracking_start = min((a.opening_balance_on for a in accounts), default=None)
+    delay = current.get(Code.RECEIVABLES_DELAY)
+    days_of_cash = current.get(Code.DAYS_OF_CASH)
+    facts = ProjectionFacts(
+        today=today,
+        has_accounts=bool(accounts),
+        tracking_start=tracking_start,
+        starting_balance=data.balance_at(session, company_id, accounts, today),
+        last_entry_on=data.last_entry_on(session, company_id),
+        scheduled=tuple(
+            data.open_titles(session, AccountPayable, company_id)
+            + data.open_titles(session, AccountReceivable, company_id)
+        ),
+        unscheduled=tuple(
+            data.unscheduled_flows(session, company_id, tracking_start, today)
+            if tracking_start is not None
+            else []
+        ),
+        receivables_delay_days=delay.value if delay.status is not Status.UNAVAILABLE else None,
+        reserve_days=params.min_cash_reserve_days,
+        daily_outflow=(
+            Decimal(days_of_cash.details["daily_outflow"])
+            if "daily_outflow" in days_of_cash.details
+            else None
+        ),
+        category_names={
+            c.id: c.name
+            for c in financial_repository.list_categories(
+                session, company_id, kind=None, include_inactive=True
+            )
+        },
+    )
+    return project(facts, horizon)
 
 
 # --- Série mensal ---------------------------------------------------------------------

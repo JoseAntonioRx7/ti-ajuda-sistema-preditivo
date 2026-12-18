@@ -1,6 +1,7 @@
 """Alertas: indicadores comparados com os parâmetros da empresa. Funções puras.
 
-Um alerta diz O QUE está acontecendo e mostra a evidência (os números e o parâmetro).
+Um alerta diz O QUE está acontecendo (ou vai acontecer, pela projeção de caixa) e mostra
+a evidência (os números e o parâmetro).
 Sugerir o que fazer é a Etapa 6; aqui a evidência fica pronta para ela.
 
 Regras sem parâmetro são fatos (saldo negativo, conta vencida). Regras com parâmetro
@@ -11,11 +12,13 @@ com o motivo, em vez de sumir em silêncio.
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 
 from app.modules.analytics.catalog import Code
 from app.modules.analytics.indicators import Indicator, Status, Summary
+from app.modules.analytics.projection import URGENT_DAYS, Projection
 
 _CENTS = Decimal("0.01")
 
@@ -53,11 +56,16 @@ class AlertReport:
     alerts: list[Alert]
     not_evaluated: list[NotEvaluated]
     missing_parameters: list[str]
+    projection: Projection | None = None
 
 
 def _brl(value: Decimal) -> str:
     text = f"{value.quantize(_CENTS):,.2f}"
     return "R$ " + text.replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def _br(day: date) -> str:
+    return day.strftime("%d/%m/%Y")
 
 
 def _pct(ratio: Decimal) -> str:
@@ -120,14 +128,15 @@ def _cash(ev: _Evaluator) -> bool:
     return False
 
 
-def _reserve(ev: _Evaluator, balance_negative: bool) -> None:
+def _reserve(ev: _Evaluator, balance_negative: bool) -> bool:
+    """Retorna True se o alerta foi emitido."""
     rule = "cash_reserve_below_target"
     target = ev.parameter(rule, "min_cash_reserve_days", ev.params.min_cash_reserve_days)
     if balance_negative:
-        return  # o alerta crítico de saldo negativo já cobre a situação
+        return False  # o alerta crítico de saldo negativo já cobre a situação
     found = ev.usable(rule, Code.DAYS_OF_CASH, Code.CASH_BALANCE)
     if target is None or found is None:
-        return
+        return False
     days, balance = (_value(i) for i in found)
     if days < target:
         daily = Decimal(found[0].details["daily_outflow"])
@@ -143,6 +152,8 @@ def _reserve(ev: _Evaluator, balance_negative: bool) -> None:
             daily_outflow=daily,
             gap=gap,
         )
+        return True
+    return False
 
 
 def _result(ev: _Evaluator) -> None:
@@ -247,10 +258,71 @@ def _overdue(ev: _Evaluator) -> None:
 _RULES: tuple[Callable[[_Evaluator], None], ...] = (_result, _debt, _withdrawals, _overdue)
 
 
-def evaluate(summary: Summary, params: ParameterValues) -> AlertReport:
+def _projected(
+    ev: _Evaluator, projection: Projection, balance_negative: bool, reserve_alerted: bool
+) -> None:
+    """Olha para a frente: o que acontece com o saldo se nada mudar."""
+    negative_rule, reserve_rule = "projected_negative_balance", "projected_below_reserve"
+    target = ev.parameter(reserve_rule, "min_cash_reserve_days", ev.params.min_cash_reserve_days)
+    if projection.status is Status.UNAVAILABLE:
+        reason = f"Projeção de caixa: {projection.reason}"
+        ev.not_evaluated.append(NotEvaluated(negative_rule, reason))
+        if target is not None:
+            ev.not_evaluated.append(NotEvaluated(reserve_rule, reason))
+        return
+    lowest = projection.lowest
+    assert lowest is not None
+    evidence = {
+        "horizon_days": projection.horizon_days,
+        "lowest_balance": lowest.balance,
+        "lowest_on": lowest.day.isoformat(),
+    }
+
+    negative_on = projection.first_negative_on
+    if negative_on is not None and not balance_negative:
+        days = (negative_on - projection.as_of).days
+        ev.add(
+            negative_rule,
+            AlertSeverity.CRITICAL if days <= URGENT_DAYS else AlertSeverity.WARNING,
+            "Saldo projetado negativo",
+            f"Pelas contas agendadas e pelo ritmo do dia a dia, o saldo fica negativo em "
+            f"{_br(negative_on)} (daqui a {days} dias) e chega a {_brl(lowest.balance)} em "
+            f"{_br(lowest.day)}.",
+            first_negative_on=negative_on.isoformat(),
+            **evidence,
+        )
+        return  # abaixo de zero implica abaixo da reserva: um alerta basta
+
+    if target is None:
+        return
+    if projection.reserve_amount is None:
+        ev.not_evaluated.append(
+            NotEvaluated(reserve_rule, "Sem ritmo de saídas no período para medir a reserva.")
+        )
+        return
+    below_on = projection.first_below_reserve_on
+    if below_on is not None and not reserve_alerted and not balance_negative:
+        ev.add(
+            reserve_rule,
+            AlertSeverity.WARNING,
+            "Reserva de caixa vai ficar abaixo da meta",
+            f"O saldo projetado fica abaixo da reserva de {target} dias "
+            f"({_brl(projection.reserve_amount)}) a partir de {_br(below_on)}.",
+            first_below_reserve_on=below_on.isoformat(),
+            reserve_amount=projection.reserve_amount,
+            **evidence,
+        )
+
+
+def evaluate(
+    summary: Summary, params: ParameterValues, projection: Projection | None = None
+) -> AlertReport:
     ev = _Evaluator(summary, params)
-    _reserve(ev, balance_negative=_cash(ev))
+    balance_negative = _cash(ev)
+    reserve_alerted = _reserve(ev, balance_negative)
+    if projection is not None:
+        _projected(ev, projection, balance_negative, reserve_alerted)
     for rule in _RULES:
         rule(ev)
     ordered = sorted(ev.alerts, key=lambda a: a.severity is not AlertSeverity.CRITICAL)
-    return AlertReport(summary, ordered, ev.not_evaluated, sorted(set(ev.missing)))
+    return AlertReport(summary, ordered, ev.not_evaluated, sorted(set(ev.missing)), projection)

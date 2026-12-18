@@ -442,7 +442,10 @@ def test_without_parameters_only_facts_are_alerted(fin: FinancialScenario) -> No
     _tx(fin, "expense", "2000.00", _days_ago(30), fin.expense_category_id)
 
     body = _alerts(fin)
-    assert _codes(body) == ["operating_loss"]
+    # Saldo de hoje: 1.000 + 1.000 - 2.000 = 0, e o dia a dia consome 1.000 / 90 por dia:
+    # a projeção (que também não depende de parâmetro) avisa que fica negativo amanhã.
+    assert _codes(body) == ["projected_negative_balance", "operating_loss"]
+    assert body["alerts"][0]["severity"] == "critical"
     assert body["missing_parameters"] == [
         "max_debt_service_ratio",
         "min_cash_reserve_days",

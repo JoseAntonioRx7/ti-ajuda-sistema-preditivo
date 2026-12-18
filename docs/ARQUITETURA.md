@@ -1,6 +1,6 @@
 # TIajuda — Arquitetura, modelo de dados e plano de implementação
 
-> Documento vivo. Versão 0.4 — Etapas 1 (Fundação), 2 (Autenticação, empresas e permissões), 3 (Módulo financeiro) e 4 (Indicadores, qualidade dos dados e alertas).
+> Documento vivo. Versão 0.5 — Etapas 1 (Fundação), 2 (Autenticação, empresas e permissões), 3 (Módulo financeiro), 4 (Indicadores, qualidade dos dados e alertas) e 5 (Projeção de caixa).
 > Projeto: TIajuda — uma iniciativa da TIentrega.
 
 ---
@@ -342,6 +342,7 @@ tiajuda/
     │       │   ├── data.py                # consultas agregadas (único acesso ao banco)
     │       │   ├── catalog.py             # nome, fórmula e limitação de cada indicador
     │       │   ├── indicators.py · quality.py · alerts.py  # cálculos puros
+    │       │   ├── projection.py          # projeção de caixa e backtesting (Etapa 5, puro)
     │       │   └── service.py · schemas.py · router.py
     │       └── audit/
     └── tests/
@@ -378,8 +379,8 @@ Módulos futuros (`predictive_engine`, `recommendations`, `ai`, `reports`) entra
 
 | Etapa | Pacote | Motivo |
 |---|---|---|
-| 5 | pandas, numpy | séries temporais. **Não entraram na Etapa 4:** as agregações são `GROUP BY` no PostgreSQL e a aritmética é `Decimal`; pandas converteria dinheiro para float sem ganho para somas por grupo |
-| 5 | statsmodels | suavização exponencial, intervalos de previsão |
+| 6+ | pandas, numpy | séries temporais. **Não entraram nas Etapas 4 e 5:** as agregações são `GROUP BY` no PostgreSQL e a aritmética é `Decimal`; pandas converteria dinheiro para float sem ganho para somas por grupo |
+| 6+ | statsmodels | suavização exponencial com sazonalidade. **Não entrou na Etapa 5:** exige pelo menos dois anos de histórico mensal, e o piloto interno começa com meses. Ver §13.1 |
 | 5+ | scikit-learn | só se um modelo de ML superar os baselines no backtesting |
 | 6 | SDK do provedor de LLM | atrás de um adaptador `LLMProvider` |
 | 7 | React, TypeScript, Vite, Recharts, TanStack Query | frontend |
@@ -400,6 +401,8 @@ Módulos futuros (`predictive_engine`, `recommendations`, `ai`, `reports`) entra
 | 8 | Autogenerate do Alembic ignora CHECK constraints | Regra de negócio criada no model mas ausente no banco | `test_check_constraints_match_models` compara as CHECKs dos models com as do banco. Aconteceu de fato nas migrações 0002 e 0003 |
 | 9 | Parcelas de dívida misturam amortização e juros | Indicadores tratarem pagamento de principal como despesa operacional | ✅ Etapa 4: parcelas (`payable.debt_id`) entram sempre como dívida, nunca como despesa operacional. Os juros embutidos ficam junto (limitação declarada no indicador) |
 | 10 | Limites do portão de qualidade são escolhas de produto (30 dias, 15 dias, 20%) | Bloquear indicador útil ou liberar indicador ruim | Constantes nomeadas em `analytics/quality.py`, a revisar com o uso interno; cada bloqueio diz o motivo |
+| 12 | Projeção sem sazonalidade (dezembro forte, janeiro fraco) | Saldo projetado errado em meses atípicos | Horizonte máximo de 90 dias; margem de erro medida no histórico (o viés aparece em `mean_error`); modelo sazonal quando houver 2 anos de dados |
+| 13 | Conta lançada direto e também agendada (aluguel) | Valor contado duas vezes na projeção | Aviso `possible_double_counting` com o nome das categorias |
 | 11 | Natureza da categoria (operacional, dívida, sócios, investimento) depende do usuário | Empréstimo lançado em "Vendas" volta a inflar o faturamento | Categorias sugeridas já vêm classificadas; a interface (Etapa 7) deve mostrar a natureza ao escolher a categoria |
 
 ---
@@ -712,9 +715,9 @@ Quando a Etapa 6 gerar um diagnóstico, ela grava **a evidência daquele momento
 - Um teste dedicado confirma que nenhuma agregação soma dados de outra empresa.
 - A mutação que remove o filtro por empresa das consultas foi detectada pelos testes.
 
-### 12.9 Próxima etapa (5): projeção de caixa
+### 12.9 Proposta original da Etapa 5
 
-Proposta, a validar antes de implementar:
+Implementada na §13, com os ajustes descritos em §13.1. Texto original:
 
 1. **Projeção determinística de 30 a 90 dias** (§8.1):
    - saldo de hoje;
@@ -724,3 +727,71 @@ Proposta, a validar antes de implementar:
    Resposta à pergunta mais urgente do microempreendedor: "vai faltar dinheiro?". Com poucos dados históricos, é mais confiável que qualquer modelo estatístico.
 2. **Baseline estatístico** para os fluxos não agendados, a partir de `/analytics/monthly`, com intervalo de confiança, e **backtesting** antes de exibir qualquer previsão. É aqui que `statsmodels` (e pandas) entram, se o backtesting justificar.
 3. **Novo alerta:** "saldo projetado abaixo da reserva mínima em N dias", usando o parâmetro que já existe.
+
+---
+
+## 13. Etapa 5 — Projeção de caixa
+
+**Status:** ✅ concluída. Resultado das verificações:
+- 364 testes passando contra PostgreSQL 16; `ruff` e `mypy --strict` sem erros.
+- Números dos testes conferidos à mão.
+- Teste de mutação: 6 regras quebradas de propósito, todas detectadas. Duas delas, no início, passaram despercebidas e revelaram testes fracos, que foram reforçados:
+  - liquidação de título contada como "dia a dia": o título do teste não tinha categoria, e lançamento sem categoria já ficava de fora por outro motivo;
+  - margem de erro constante: o teste só olhava o último dia, onde as duas fórmulas coincidem.
+- Teste de ponta a ponta com a API no ar: salão fictício com 6 meses de histórico, aluguel, parcela e recebível agendados. Números conferidos à mão.
+
+### 13.1 Decisões
+
+| Pergunta | Decisão | Motivo |
+|---|---|---|
+| Modelo estatístico? | **Não, ainda.** Projeção determinística + média do dia a dia | Para 30 a 90 dias, as contas já cadastradas são a melhor informação. Modelos com sazonalidade (Holt-Winters) precisam de pelo menos 2 anos de dados mensais |
+| Como dar a incerteza? | **Erro medido no histórico da empresa (backtesting)** | Não supõe distribuição nenhuma. Para várias datas passadas, a média projeta os H dias seguintes e o resultado é comparado com o que aconteceu. Sem 3 comparações, sai sem margem e diz isso |
+| Como a margem cresce no horizonte? | Linear: `erro médio × dia / H` | Simples de explicar ("no último dia, ± o erro médio"). Não é intervalo de confiança estatístico, e a documentação da API diz isso |
+| O que é "dia a dia"? | Lançamentos **operacionais diretos**: sem título, sem transferência | O futuro das liquidações já está nas contas a pagar/receber. Contar os dois seria dupla contagem |
+| O que fica de fora? | Retiradas e aportes, investimentos, empréstimos novos, dívidas sem parcelas | São decisões ou eventos, não ritmo. Quem decide retirar R$ 3 mil sabe disso; a média não sabe |
+| Contas a receber vencidas | **Não entram** (aviso com valor e quantidade) | Conservador: o sistema não conta com dinheiro atrasado |
+| Contas a pagar vencidas | Saem **amanhã** | Conservador: a obrigação continua |
+| Atraso de recebimento | Média ponderada dos últimos 90 dias, arredondada; adiantamento vira 0 | Usa o comportamento real dos clientes da empresa (indicador da Etapa 4) |
+| Horizontes | 30, 60 ou 90 dias | A média perde valor com a distância; acima de 90 dias seria só aparência de precisão |
+| Gravar projeções? | **Não** | O backtesting já mede a precisão com o histórico. Gravar exigiria um job e só passa a valer a pena quando houver modelo a comparar |
+
+### 13.2 Portão de qualidade da projeção
+
+| Problema | Efeito |
+|---|---|
+| Sem conta de caixa | Projeção indisponível |
+| Menos de 30 dias de registros | **Indisponível**: sem a média do dia a dia, o saldo projetado pareceria melhor do que é |
+| Lançamentos atrasados (mais de 15 dias) | Ressalva |
+| Categoria com lançamento direto recente e conta agendada no horizonte | Ressalva `possible_double_counting` |
+| Contas a receber vencidas | Informação: ficaram de fora (valor e quantidade) |
+| Sem histórico de recebimentos | Informação: recebíveis projetados no vencimento |
+| Menos de 3 comparações no backtesting | Informação: sem margem de erro |
+
+### 13.3 Alertas novos (em `GET /analytics/alerts`)
+
+| Alerta | Severidade | Condição |
+|---|---|---|
+| `projected_negative_balance` | crítico em até 30 dias, aviso depois | O saldo projetado (90 dias) fica negativo. Não é emitido se o saldo de hoje já está negativo |
+| `projected_below_reserve` | aviso | O saldo projetado cai abaixo da reserva mínima (parâmetro em dias × ritmo de saídas). Não é emitido se a reserva já está abaixo hoje nem se há alerta de saldo negativo |
+
+### 13.4 Endpoint
+
+`GET /api/v1/companies/{company_id}/analytics/projection?horizon_days=30|60|90` (viewer+). Devolve:
+- o saldo de partida e a média diária de entradas e saídas;
+- o atraso usado para os recebíveis e os totais agendados;
+- o menor saldo e a data dele, o primeiro dia negativo e o primeiro dia abaixo da reserva;
+- a precisão medida (`backtests`, `mean_absolute_error` e `mean_error`, o viés);
+- os pontos diários (`balance`, `low`, `high`);
+- as premissas em texto (`assumptions`) e a qualidade dos dados.
+
+**Isolamento:** a suíte automática cobre 48 rotas `{company_id}`. O teste de agregação entre empresas também confere a projeção, e a mutação que remove o filtro por empresa dos títulos foi detectada.
+
+### 13.5 Próxima etapa (6): diagnóstico e sugestões
+
+Proposta, a validar antes de implementar:
+
+1. **Diagnóstico por regras sobre a evidência que já existe:** indicadores, alertas e projeção, sempre com o `evidence` de cada alerta. Cada sugestão é **calculada**, não inventada. Exemplos:
+   - "para recompor a reserva de 30 dias faltam R$ X: a meta de vendas sobe para R$ Y/mês, ou adie a conta Z de DD/MM";
+   - "as retiradas superaram o resultado em R$ X; mantendo o ritmo, o saldo fica negativo em DD/MM".
+2. **Gravação do diagnóstico** (`FinancialDiagnosis`, `Recommendation`): a evidência daquele momento fica gravada junto, para rastrear o que foi sugerido e com base em quê (§12.6).
+3. **LLM só para redação**, atrás de um adaptador `LLMProvider` e com consentimento por empresa (risco 5). O modelo recebe apenas os agregados e a sugestão já calculada, nunca nomes de clientes ou fornecedores, e reescreve em linguagem simples. Se o LLM falhar, a sugestão em texto padrão continua disponível.
