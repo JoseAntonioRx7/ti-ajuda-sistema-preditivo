@@ -41,13 +41,13 @@ _START = "Início do período (padrão: 90 dias antes do fim)."
 _END = "Fim do período, no máximo hoje (padrão: hoje)."
 
 
-def _period(period: Period | None) -> PeriodRead | None:
+def period_read(period: Period | None) -> PeriodRead | None:
     if period is None:
         return None
     return PeriodRead(start=period.start, end=period.end, days=period.days)
 
 
-def _issue(issue: Issue) -> IssueRead:
+def issue_read(issue: Issue) -> IssueRead:
     return IssueRead(
         code=issue.code,
         severity=issue.severity.value,
@@ -74,13 +74,13 @@ def _indicator(indicator: Indicator) -> IndicatorRead:
 
 
 def _summary(summary: Summary) -> SummaryRead:
-    requested = _period(summary.requested)
+    requested = period_read(summary.requested)
     assert requested is not None
     return SummaryRead(
         as_of=summary.as_of,
         requested_period=requested,
-        analyzed_period=_period(summary.effective),
-        quality=[_issue(i) for i in summary.quality],
+        analyzed_period=period_read(summary.effective),
+        quality=[issue_read(i) for i in summary.quality],
         period=[_indicator(i) for i in summary.period],
         position=[_indicator(i) for i in summary.position],
     )
@@ -89,7 +89,7 @@ def _summary(summary: Summary) -> SummaryRead:
 def _alerts(report: AlertReport) -> AlertReportRead:
     return AlertReportRead(
         as_of=report.summary.as_of,
-        analyzed_period=_period(report.summary.effective),
+        analyzed_period=period_read(report.summary.effective),
         alerts=[
             AlertRead(
                 code=a.code,
@@ -104,7 +104,7 @@ def _alerts(report: AlertReport) -> AlertReportRead:
             NotEvaluatedRead(code=n.code, reason=n.reason) for n in report.not_evaluated
         ],
         missing_parameters=report.missing_parameters,
-        quality=[_issue(i) for i in report.summary.quality],
+        quality=[issue_read(i) for i in report.summary.quality],
     )
 
 
@@ -128,11 +128,11 @@ def read_monthly(
 ) -> MonthlyRead:
     """Fluxo de caixa mês a mês (padrão: últimos 12 meses, o atual parcial)."""
     report = service.monthly(db, ctx, start, end)
-    requested = _period(report.requested)
+    requested = period_read(report.requested)
     assert requested is not None
     return MonthlyRead(
         requested_period=requested,
-        analyzed_period=_period(report.effective),
+        analyzed_period=period_read(report.effective),
         months=[
             MonthRead(
                 month=m.month,
@@ -160,11 +160,11 @@ def read_categories(
 ) -> CategoryBreakdownRead:
     """Total por categoria no período (padrão: últimos 90 dias)."""
     report = service.categories(db, ctx, start, end)
-    requested = _period(report.requested)
+    requested = period_read(report.requested)
     assert requested is not None
     return CategoryBreakdownRead(
         requested_period=requested,
-        analyzed_period=_period(report.effective),
+        analyzed_period=period_read(report.effective),
         categories=[
             CategoryTotalRead(
                 category_id=r.category_id,
@@ -188,10 +188,10 @@ def _projection(projection: Projection) -> ProjectionRead:
         horizon_days=projection.horizon_days,
         status=projection.status.value,
         reason=projection.reason,
-        quality=[_issue(i) for i in projection.issues],
+        quality=[issue_read(i) for i in projection.issues],
         assumptions=list(ASSUMPTIONS),
         starting_balance=projection.starting_balance,
-        baseline_period=_period(projection.baseline_window),
+        baseline_period=period_read(projection.baseline_window),
         baseline_daily_income=projection.baseline_daily_income,
         baseline_daily_expense=projection.baseline_daily_expense,
         receivables_delay_days=projection.receivables_delay_days,

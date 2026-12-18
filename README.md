@@ -3,10 +3,10 @@
 Plataforma de inteligência empresarial para microempreendedores e pequenos negócios.
 Uma iniciativa da **TIentrega**.
 
-> **Estado atual: Etapa 5 concluída**: fundação, autenticação, empresas, módulo
-> financeiro, indicadores (com qualidade dos dados, parâmetros e alertas) e projeção de
-> caixa de até 90 dias. Ainda não há diagnóstico com sugestões nem interface. Plano e
-> decisões em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
+> **Estado atual: Etapa 6 concluída**: fundação, autenticação, empresas, módulo
+> financeiro, indicadores (com qualidade dos dados, parâmetros e alertas), projeção de
+> caixa de até 90 dias e sugestões calculadas com registro das decisões. Ainda não há
+> interface (Etapa 7). Plano e decisões em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 >
 > **Fase atual: uso interno da TIentrega.** O cadastro aberto está desligado; contas são
 > criadas por administradores da plataforma.
@@ -82,6 +82,18 @@ alembic downgrade -1
 
 O teste `test_models_and_migrations_are_in_sync` falha se um model for alterado sem a
 migração correspondente.
+
+## Etapa 6 — o que foi entregue
+
+`GET /api/v1/companies/{company_id}/diagnoses/current` transforma cada alerta em uma
+sugestão com opções e valores calculados, por exemplo: "faltam R$ 1.300,00 até 23/12;
+renegociar o prazo de Fornecedor de farinha (R$ 500,00) cobre 38,5% da falta". Cada
+sugestão traz os números usados em `figures`.
+
+`POST /diagnoses` grava o diagnóstico com a evidência daquele momento, e
+`PATCH /diagnoses/{id}/recommendations/{id}` registra a decisão da empresa (aceita,
+descartada, feita). O texto é gerado por regras; o LLM ficou para depois do piloto.
+Detalhes em `docs/ARQUITETURA.md` §14.
 
 ## Etapa 5 — o que foi entregue
 
