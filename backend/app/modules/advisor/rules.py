@@ -27,7 +27,7 @@ from app.modules.analytics.catalog import Code
 from app.modules.analytics.data import OpenPayable
 from app.modules.analytics.indicators import Status, Summary
 from app.modules.analytics.projection import URGENT_DAYS
-from app.modules.analytics.text import brl, day, pct
+from app.modules.analytics.text import brl, day, pct, plural
 
 RESERVE_BUILD_MONTHS = 3
 MAX_CANDIDATES = 3  # contas sugeridas para renegociar o prazo
@@ -244,10 +244,17 @@ def _reserve(alert: Alert, facts: AdviceFacts, n: _Numbers) -> Suggestion | None
         )
     withdrawals = n.monthly(n.detail(Code.OWNER_NET, "outflows"))
     if withdrawals is not None and withdrawals > 0:
-        actions.append(
-            f"Ou reduzir as retiradas dos sócios em {brl(min(per_month, withdrawals))} por "
-            f"mês (hoje: {brl(withdrawals)} por mês)."
-        )
+        if withdrawals > per_month:
+            actions.append(
+                f"Ou reduzir as retiradas dos sócios em {brl(per_month)} por mês "
+                f"(hoje: {brl(withdrawals)} por mês)."
+            )
+        else:
+            actions.append(
+                f"Ou suspender as retiradas dos sócios por {RESERVE_BUILD_MONTHS} meses "
+                f"(hoje: {brl(withdrawals)} por mês), o que cobre "
+                f"{pct(withdrawals / per_month)} do necessário."
+            )
     return Suggestion(
         code="build_cash_reserve",
         alert_code=alert.code,
@@ -431,17 +438,20 @@ def _withdrawals(alert: Alert, facts: AdviceFacts, n: _Numbers) -> Suggestion | 
 
 
 def _overdue(alert: Alert, facts: AdviceFacts, n: _Numbers) -> Suggestion | None:
-    amount, count = Decimal(alert.evidence["amount"]), alert.evidence["count"]
+    amount, count = Decimal(alert.evidence["amount"]), int(alert.evidence["count"])
     if alert.code == "overdue_receivables":
         return Suggestion(
             code="collect_receivables",
             alert_code=alert.code,
             priority=_priority(alert),
             title="Cobrar os atrasados",
-            message=f"{count} conta(s) a receber vencida(s), somando {brl(amount)}.",
+            message=(
+                plural(count, "Uma conta a receber vencida", f"{count} contas a receber vencidas")
+                + f", somando {brl(amount)}."
+            ),
             actions=(
-                f"Cobrar os {count} cliente(s) em atraso; o valor ({brl(amount)}) não entra "
-                "na projeção de caixa enquanto estiver vencido.",
+                f"Cobrar {plural(count, 'o cliente', f'os {count} clientes')} em atraso; o "
+                f"valor ({brl(amount)}) não entra na projeção de caixa enquanto estiver vencido.",
                 "Se algum já pagou, registrar o recebimento para o saldo ficar correto.",
             ),
             figures=_figures(amount=amount, count=count),
@@ -451,7 +461,10 @@ def _overdue(alert: Alert, facts: AdviceFacts, n: _Numbers) -> Suggestion | None
         alert_code=alert.code,
         priority=_priority(alert),
         title="Regularizar as contas vencidas",
-        message=f"{count} conta(s) a pagar vencida(s), somando {brl(amount)}.",
+        message=(
+            plural(count, "Uma conta a pagar vencida", f"{count} contas a pagar vencidas")
+            + f", somando {brl(amount)}."
+        ),
         actions=(
             "Se já foram pagas, registrar o pagamento: a projeção as trata como saída amanhã.",
             "Se não, negociar com o fornecedor antes de juros e multa crescerem.",

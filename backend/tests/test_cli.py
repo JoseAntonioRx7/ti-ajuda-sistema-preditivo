@@ -42,3 +42,19 @@ def test_cli_entrypoint_loads_every_model() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_frontend_api_contract_is_up_to_date() -> None:
+    """O frontend gera os tipos a partir de `frontend/src/api/openapi.json`. Se a API mudar
+    sem regenerar o arquivo, o frontend compila contra um contrato velho.
+
+    Para corrigir: python -m app.cli export-openapi ../frontend/src/api/openapi.json
+    e, no frontend, npm run api:types.
+    """
+    import json
+    from pathlib import Path
+
+    contract = Path(__file__).resolve().parents[2] / "frontend" / "src" / "api" / "openapi.json"
+    if not contract.exists():
+        pytest.skip("frontend ausente neste checkout")
+    assert json.loads(contract.read_text(encoding="utf-8")) == cli.openapi_schema()

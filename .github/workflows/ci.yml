@@ -39,3 +39,80 @@ jobs:
       - run: ruff format --check .
       - run: mypy app tests
       - run: pytest
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  # Fluxo principal no navegador contra o backend real (banco migrado + empresa de
+  # demonstração). Senha e chave JWT são geradas a cada execução; nada fica no repositório.
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tiajuda
+          POSTGRES_PASSWORD: tiajuda
+          POSTGRES_DB: tiajuda
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tiajuda"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      TIAJUDA_DATABASE_URL: postgresql+psycopg://tiajuda:tiajuda@localhost:5432/tiajuda
+      TIAJUDA_REFRESH_COOKIE_SECURE: "false"
+      TIAJUDA_E2E_EMAIL: e2e@exemplo.com.br
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Segredos descartáveis
+        run: |
+          for name in TIAJUDA_JWT_SECRET_KEY TIAJUDA_E2E_PASSWORD; do
+            value=$(python -c "import secrets; print(secrets.token_urlsafe(32))")
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+          done
+      - name: Backend
+        working-directory: backend
+        run: |
+          pip install -e ".[dev]"
+          alembic upgrade head
+          printf '%s\n' "$TIAJUDA_E2E_PASSWORD" | python -m app.cli seed-demo --email "$TIAJUDA_E2E_EMAIL" --name "Teste E2E" --password-stdin
+          nohup uvicorn app.main:app --port 8000 > uvicorn.log 2>&1 &
+          for _ in $(seq 30); do curl -sf localhost:8000/api/v1/health && exit 0; sleep 1; done
+          cat uvicorn.log; exit 1
+      - name: Frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run e2e -- --trace off
+      - name: Log da API (em caso de falha)
+        if: failure()
+        run: cat backend/uvicorn.log

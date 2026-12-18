@@ -29,6 +29,7 @@ from app.modules.analytics.facts import ZERO
 from app.modules.analytics.indicators import Status
 from app.modules.analytics.periods import Period
 from app.modules.analytics.quality import MIN_HISTORY_DAYS, STALE_AFTER_DAYS, Issue, Severity
+from app.modules.analytics.text import brl, plural
 from app.modules.financial.models import EntryKind
 
 BASELINE_WINDOW_DAYS = 90
@@ -237,8 +238,10 @@ def _quality(facts: ProjectionFacts, window: Period | None, horizon_end: date) -
         issues.append(
             Issue(
                 "overdue_receivables_excluded",
-                f"{len(overdue)} conta(s) a receber vencida(s), somando R$ {total:.2f}, não "
-                "entram na projeção: o sistema não conta com dinheiro atrasado.",
+                plural(len(overdue), "Uma conta a receber vencida", f"{len(overdue)} contas")
+                + f"{plural(len(overdue), '', ' a receber vencidas')}, somando {brl(total)}, "
+                + f"{plural(len(overdue), 'não entra', 'não entram')} "
+                "na projeção: o sistema não conta com dinheiro atrasado.",
                 details={"count": str(len(overdue)), "amount": str(_cents(total))},
             )
         )
@@ -262,11 +265,14 @@ def _quality(facts: ProjectionFacts, window: Period | None, horizon_end: date) -
             issues.append(
                 Issue(
                     "possible_double_counting",
-                    f"As categorias {', '.join(doubled)} têm lançamentos diretos recentes e "
-                    "também contas agendadas. Se a conta agendada substitui o lançamento "
-                    "direto, o valor está sendo contado duas vezes na projeção.",
+                    f"{plural(len(doubled), 'A categoria', 'As categorias')} "
+                    f"{', '.join(doubled)} {plural(len(doubled), 'tem', 'têm')} lançamentos "
+                    "diretos recentes e também contas agendadas. Se a conta agendada "
+                    "substitui o lançamento direto, o valor está sendo contado duas vezes.",
                     details={"categories": ", ".join(doubled)},
-                    level=Severity.WARNING,
+                    # Informação, não ressalva: vender à vista e também a prazo na mesma
+                    # categoria é comum, e o sistema não distingue os dois casos.
+                    level=Severity.INFO,
                 )
             )
     return issues

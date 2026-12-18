@@ -1,6 +1,6 @@
 # TIajuda — Arquitetura, modelo de dados e plano de implementação
 
-> Documento vivo. Versão 0.6 — Etapas 1 (Fundação), 2 (Autenticação, empresas e permissões), 3 (Módulo financeiro), 4 (Indicadores, qualidade dos dados e alertas), 5 (Projeção de caixa) e 6 (Diagnóstico e sugestões).
+> Documento vivo. Versão 0.7 — Etapas 1 (Fundação), 2 (Autenticação, empresas e permissões), 3 (Módulo financeiro), 4 (Indicadores, qualidade dos dados e alertas), 5 (Projeção de caixa), 6 (Diagnóstico e sugestões) e 7 (Interface web).
 > Projeto: TIajuda — uma iniciativa da TIentrega.
 
 ---
@@ -407,8 +407,9 @@ Módulos futuros (`predictive_engine`, `recommendations`, `ai`, `reports`) entra
 | 9 | Parcelas de dívida misturam amortização e juros | Indicadores tratarem pagamento de principal como despesa operacional | ✅ Etapa 4: parcelas (`payable.debt_id`) entram sempre como dívida, nunca como despesa operacional. Os juros embutidos ficam junto (limitação declarada no indicador) |
 | 10 | Limites do portão de qualidade são escolhas de produto (30 dias, 15 dias, 20%) | Bloquear indicador útil ou liberar indicador ruim | Constantes nomeadas em `analytics/quality.py`, a revisar com o uso interno; cada bloqueio diz o motivo |
 | 12 | Projeção sem sazonalidade (dezembro forte, janeiro fraco) | Saldo projetado errado em meses atípicos | Horizonte máximo de 90 dias; margem de erro medida no histórico (o viés aparece em `mean_error`); modelo sazonal quando houver 2 anos de dados |
-| 13 | Conta lançada direto e também agendada (aluguel) | Valor contado duas vezes na projeção | Aviso `possible_double_counting` com o nome das categorias |
-| 11 | Natureza da categoria (operacional, dívida, sócios, investimento) depende do usuário | Empréstimo lançado em "Vendas" volta a inflar o faturamento | Categorias sugeridas já vêm classificadas; a interface (Etapa 7) deve mostrar a natureza ao escolher a categoria |
+| 13 | Conta lançada direto e também agendada (aluguel) | Valor contado duas vezes na projeção | Aviso `possible_double_counting` com o nome das categorias. Desde a Etapa 7 é **informativo** (não rebaixa a projeção): a mesma categoria com vendas do dia e títulos a receber é normal e gerava alarme falso (§15.4) |
+| 11 | Natureza da categoria (operacional, dívida, sócios, investimento) depende do usuário | Empréstimo lançado em "Vendas" volta a inflar o faturamento | Categorias sugeridas já vêm classificadas; o formulário de lançamento mostra a natureza ao lado de cada categoria e não vem com nenhuma pré-escolhida |
+| 15 | Tela e API fora de sincronia (campo renomeado, rota nova) | Tela quebrada em produção | Tipos do frontend gerados do OpenAPI; teste `test_frontend_api_contract_is_up_to_date` no backend; `typecheck` e ponta a ponta na CI |
 | 14 | Sugestão lida como ordem, ou regra simples demais para o caso | Decisão ruim atribuída ao sistema | Sugestões são **opções com o tamanho de cada uma**, com premissas em texto e números em `figures`. O motivo do descarte (`status_note`) mostra quais regras precisam melhorar |
 
 ---
@@ -868,3 +869,67 @@ O backend já responde às perguntas do MVP. Falta a tela, que é o que o piloto
   5. Parâmetros da empresa (reserva, margem, limite de dívidas).
 - **Fora da Etapa 7:** cadastro de dívidas com parcelas, importação de extrato, gestão de usuários pela tela (seguem pela API ou pela linha de comando).
 - **Verificação:** testes de componente nas regras de tela e um teste de ponta a ponta (Playwright) do fluxo "entrar → lançar → ver o painel mudar".
+
+---
+
+## 15. Etapa 7 — Interface web
+
+Entregue em `frontend/`. Segue a proposta de §14.5, com os ajustes abaixo.
+
+### 15.1 Stack e por quê
+
+| Escolha | Motivo |
+|---|---|
+| React 19 + TypeScript (estrito) + Vite | Proposta de §14.5. TypeScript fica na série 5 porque o gerador de tipos (openapi-typescript 7) exige `typescript ^5` |
+| TanStack Query | Cache por empresa, estados de carregamento e erro, e invalidação depois de cada gravação (o painel se atualiza sozinho após um lançamento) |
+| openapi-fetch + tipos gerados do OpenAPI | Rotas, parâmetros e respostas checados pelo compilador. Nenhum tipo da API é escrito à mão |
+| Recharts | Um gráfico só (projeção), mas é metade do código da interface. Carrega só quando o painel abre (`lazy`): a primeira tela baixa ≈ 125 KB gzip e o gráfico mais ≈ 121 KB |
+| CSS Modules + variáveis de tema | Design system pequeno e próprio (botões, campos, cartões, avisos, diálogo nativo `<dialog>`), sem biblioteca de componentes |
+| react-router 7 | A 7.13 tinha vulnerabilidades apontadas pelo `npm audit`; a 7.18 corrige. A 8 existe, mas a migração não traz nada que o MVP use |
+
+### 15.2 Sessão e segurança
+
+- **Token de acesso só em memória**, nunca em `localStorage` (um script injetado o leria). Ao abrir a página, o app chama `/auth/refresh`; o cookie de renovação é `HttpOnly` + `SameSite=Strict`.
+- **Mesma origem:** em desenvolvimento o Vite repassa `/api` para a API; em produção, interface e API devem ficar no mesmo domínio. Assim não há CORS nem cookie de terceiros.
+- **Renovação única:** quando várias chamadas recebem 401 juntas, todas esperam **uma** renovação e repetem. Se a renovação falha, a sessão termina e a tela de login avisa "sua sessão terminou".
+- As permissões são da API; a tela só esconde o que o papel não pode fazer (lançar, decidir sugestões, alterar parâmetros).
+
+### 15.3 Decisões de tela
+
+- **Painel em três blocos, nesta ordem:** onde estou (saldo e dias de caixa), para onde vou (projeção) e o que fazer (sugestões). É a pergunta que o dono do negócio faz.
+- **Gráfico da projeção:** uma série (linha de 2 px), margem de erro como faixa clara, reserva mínima como linha tracejada rotulada, cursor com dica e alternativa em tabela para leitor de tela. A frase acima do gráfico já dá a resposta ("o menor saldo previsto é R$ X em DD/MM"); o gráfico é a evidência.
+- **Situação nunca só por cor:** prioridade e estado usam ícone + texto ("Urgente", "Atenção", "Vencida").
+- **Decisão sobre sugestão:** "Vou seguir", "Já fiz" e "Não se aplica" (este pede o motivo, que mostra quais regras precisam melhorar — risco 14). Na primeira decisão do dia, a tela grava o diagnóstico (`POST /diagnoses`) e depois a decisão. A sugestão é casada com a gravada por código **e números**; se os números mudaram desde a gravação, grava-se um diagnóstico novo, para que a decisão fique sempre ligada aos números que a pessoa viu.
+- **Excluir lançamento** com confirmação que diz o efeito: excluir (manual), estornar e reabrir a conta (pagamento de conta agendada) ou desfazer as duas pernas (transferência), conforme a regra do backend (§11.2).
+- **Celular:** a barra lateral vira barra superior rolável; nas tabelas, colunas secundárias passam para baixo da descrição e a data fica curta.
+- **Acessibilidade:** rótulos visíveis em todos os campos, erros por campo ligados ao campo (`aria-describedby`), foco visível, diálogo nativo (prende o foco e fecha com Esc) e `prefers-reduced-motion` respeitado.
+
+### 15.4 Ajustes no backend feitos nesta etapa
+
+Com dados realistas na tela, alguns textos e um aviso se mostraram errados:
+
+- `possible_double_counting` passou a **informativo**: a padaria de demonstração (vendas do dia + coffee breaks faturados na mesma categoria) recebia "projeção com ressalvas" sem nada de errado. O aviso continua no detalhe da projeção.
+- Textos com singular e plural corretos ("1 conta vencida", "3 contas vencidas") e valores em R$ no aviso de contas a receber vencidas.
+- Sugestão de retiradas: quando suspender as retiradas por 3 meses não cobre a reserva, o texto diz quanto cobre (%), em vez de sugerir um corte maior que as próprias retiradas.
+- `python -m app.cli export-openapi` (contrato para a interface) e `seed-demo` (empresa fictícia para demonstração e para o teste de ponta a ponta; recusado em produção).
+
+### 15.5 Verificação
+
+- **Unidade (Vitest):** formatação e leitura de valores em reais; renovação de sessão (uma renovação para várias chamadas, fim de sessão, login sem nova tentativa); tradução dos erros da API; casamento de sugestão com a gravada. Cada teste foi conferido quebrando o código de propósito.
+- **Ponta a ponta (Playwright), em desktop e celular, contra a API e o banco reais:** credenciais inválidas; entrar → registrar uma entrada → saldo do painel sobe exatamente o valor → excluir → saldo volta. Esse teste encontrou um defeito real: no celular, uma tabela larga alargava a página e escondia o botão "Novo lançamento".
+- **CI:** três jobs — backend; frontend (tipos, testes, build); ponta a ponta (banco migrado, empresa de demonstração, senha e chave geradas a cada execução).
+
+### 15.6 Fora da Etapa 7
+
+Cadastro de dívidas com parcelas, importação de extrato, edição de lançamentos, gestão de usuários e de empresas pela tela, histórico de diagnósticos e modo escuro. Seguem pela API ou pela linha de comando até o piloto mostrar o que falta mais.
+
+### 15.7 Próximo passo: piloto interno
+
+A proposta é usar o sistema com 2 ou 3 negócios reais próximos à TIentrega por 4 a 6 semanas, antes de qualquer nova funcionalidade, e medir:
+
+1. **Uso:** com que frequência o painel é aberto e os lançamentos são feitos (sem lançamento em dia, não há projeção).
+2. **Acerto da projeção:** erro real × margem prevista (o backtesting já mede isso no histórico de cada empresa).
+3. **Utilidade das sugestões:** proporção de "Vou seguir"/"Já fiz" × "Não se aplica", e os motivos de descarte.
+
+Esses números decidem o que vem depois (importação de extrato, texto por LLM, novas regras) e se o produto tem caminho comercial.
+

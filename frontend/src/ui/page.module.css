@@ -1,0 +1,20 @@
+.header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--s4);
+  flex-wrap: wrap;
+  margin-bottom: var(--s6);
+}
+.title {
+  font-size: var(--text-2xl);
+}
+.subtitle {
+  margin-top: var(--s1);
+  color: var(--ink-2);
+}
+.actions {
+  display: flex;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}

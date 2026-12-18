@@ -1,0 +1,194 @@
+.shell {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  /* O fundo da barra lateral fica no contêiner: assim acompanha páginas longas,
+     enquanto a própria barra continua fixa (sticky) na altura da janela. */
+  background: linear-gradient(
+    to right,
+    rgba(255, 255, 255, 0.55) 0 247px,
+    var(--hairline) 247px 248px,
+    transparent 248px
+  );
+}
+.sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s6);
+  padding: var(--s5) var(--s4);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2);
+  border-radius: var(--radius);
+  text-decoration: none;
+}
+.brand:hover {
+  background: var(--surface-sunken);
+}
+.brand span {
+  display: grid;
+  line-height: 1.25;
+  min-width: 0;
+}
+.brand strong {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.brand small {
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+.nav {
+  display: grid;
+  gap: 2px;
+}
+.nav a {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  height: 38px;
+  padding: 0 var(--s3);
+  border-radius: var(--radius-sm);
+  color: var(--ink-2);
+  text-decoration: none;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  transition:
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+.nav a:hover {
+  background: var(--surface-sunken);
+  color: var(--ink);
+}
+.nav a.active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--hairline);
+}
+.account {
+  margin-top: auto;
+  display: grid;
+  gap: var(--s2);
+  justify-items: start;
+  padding: var(--s2);
+}
+.userName {
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+.content {
+  min-width: 0;
+  padding: var(--s6) clamp(var(--s4), 4vw, var(--s7)) var(--s8);
+  max-width: 1240px;
+  width: 100%;
+}
+.loading {
+  display: grid;
+  gap: var(--s4);
+  max-width: 720px;
+  margin: var(--s7) auto;
+  padding: 0 var(--s4);
+}
+
+/* Celular: a barra lateral vira barra superior com navegação rolável. */
+@media (max-width: 880px) {
+  .shell {
+    /* minmax(0, …): sem isso, uma tabela larga alarga a página inteira em vez de rolar
+       dentro do próprio cartão. */
+    grid-template-columns: minmax(0, 1fr);
+    background: none;
+  }
+  .sidebar {
+    position: sticky;
+    z-index: 10;
+    height: auto;
+    flex-direction: column;
+    gap: var(--s2);
+    padding: var(--s3) var(--s3) var(--s2);
+    border-right: 0;
+    border-bottom: 1px solid var(--hairline);
+    background: rgba(246, 246, 243, 0.92);
+    backdrop-filter: saturate(1.6) blur(12px);
+  }
+  .nav {
+    display: flex;
+    overflow-x: auto;
+    gap: var(--s1);
+    scrollbar-width: none;
+  }
+  .nav a {
+    flex: none;
+    height: 34px;
+  }
+  .account {
+    display: none;
+  }
+  .content {
+    padding-top: var(--s5);
+  }
+}
+
+/* --- Escolha de empresa --- */
+.picker {
+  max-width: 480px;
+  margin: 0 auto;
+  padding: var(--s8) var(--s4);
+  display: grid;
+  gap: var(--s5);
+}
+.eyebrow {
+  color: var(--ink-3);
+  font-size: var(--text-sm);
+}
+.pickerTitle {
+  font-size: var(--text-2xl);
+}
+.companyList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s2);
+}
+.companyItem {
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  padding: var(--s4);
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  text-decoration: none;
+  transition: border-color var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+.companyItem:hover {
+  border-color: var(--hairline-strong);
+  transform: translateY(-1px);
+}
+.companyItem span:last-child {
+  display: grid;
+}
+.companyItem small {
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+}
+.companyInitial {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--ink-inverse);
+  font-weight: 650;
+}

@@ -21,6 +21,7 @@ from app.modules.analytics.projection import URGENT_DAYS, Projection
 from app.modules.analytics.text import brl as _brl
 from app.modules.analytics.text import day as _br
 from app.modules.analytics.text import pct as _pct
+from app.modules.analytics.text import plural as _plural
 
 _CENTS = Decimal("0.01")
 
@@ -238,7 +239,8 @@ def _overdue(ev: _Evaluator) -> None:
                 rule,
                 AlertSeverity.WARNING,
                 title,
-                f"{count} conta(s) vencida(s) somando {_brl(amount)}. {hint}",
+                f"{_plural(int(count), 'Uma conta vencida', f'{count} contas vencidas')} "
+                f"somando {_brl(amount)}. {hint}",
                 amount=amount,
                 count=count,
             )
