@@ -1,7 +1,9 @@
 import { Link, Navigate } from "react-router";
 
 import { useAuth } from "../auth/AuthProvider";
-import { Button, Card, EmptyState, Notice, Skeleton } from "../ui";
+import { Button, Card, Notice, Skeleton } from "../ui";
+import { IconUser } from "../ui/icons";
+import { NewCompany } from "./NewCompany";
 import { useCompanies } from "./queries";
 import s from "./layout.module.css";
 
@@ -19,15 +21,15 @@ export function CompanyPicker() {
     <main className={s.picker}>
       <div className="rise">
         <p className={s.eyebrow}>Olá, {state.user?.full_name.split(" ")[0]}</p>
-        <h1 className={s.pickerTitle}>Escolha a empresa</h1>
+        <h1 className={s.pickerTitle}>
+          {companies.data?.length === 0 ? "Bem-vindo ao TIajuda" : "Escolha a empresa"}
+        </h1>
       </div>
       {companies.isPending && <Skeleton height={72} />}
       {companies.isError && <Notice tone="critical">{companies.error.message}</Notice>}
       {companies.data?.length === 0 && (
-        <Card>
-          <EmptyState title="Nenhuma empresa ainda">
-            Peça ao administrador da TIentrega para incluir você em uma empresa.
-          </EmptyState>
+        <Card className="rise">
+          <NewCompany />
         </Card>
       )}
       <ul className={s.companyList}>
@@ -45,9 +47,14 @@ export function CompanyPicker() {
           </li>
         ))}
       </ul>
-      <Button variant="ghost" onClick={() => void logout()}>
-        Sair
-      </Button>
+      <div className={s.pickerFooter}>
+        <Link to="/conta" className={s.accountLink}>
+          <IconUser size={15} /> Minha conta
+        </Link>
+        <Button variant="ghost" size="small" onClick={() => void logout()}>
+          Sair
+        </Button>
+      </div>
     </main>
   );
 }

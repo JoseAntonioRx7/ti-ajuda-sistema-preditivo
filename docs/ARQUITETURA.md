@@ -1,6 +1,6 @@
 # TIajuda — Arquitetura, modelo de dados e plano de implementação
 
-> Documento vivo. Versão 0.7 — Etapas 1 (Fundação), 2 (Autenticação, empresas e permissões), 3 (Módulo financeiro), 4 (Indicadores, qualidade dos dados e alertas), 5 (Projeção de caixa), 6 (Diagnóstico e sugestões) e 7 (Interface web).
+> Documento vivo. Versão 0.8 — Etapas 1 (Fundação), 2 (Autenticação, empresas e permissões), 3 (Módulo financeiro), 4 (Indicadores, qualidade dos dados e alertas), 5 (Projeção de caixa), 6 (Diagnóstico e sugestões), 7 (Interface web) e 8 (Preparação do piloto).
 > Projeto: TIajuda — uma iniciativa da TIentrega.
 
 ---
@@ -933,3 +933,98 @@ A proposta é usar o sistema com 2 ou 3 negócios reais próximos à TIentrega p
 
 Esses números decidem o que vem depois (importação de extrato, texto por LLM, novas regras) e se o produto tem caminho comercial.
 
+---
+
+## 16. Etapa 8 — Preparação do piloto
+
+Objetivo: um dono de negócio real começa a usar o sistema sozinho, num endereço com HTTPS,
+e a TIentrega consegue medir as três perguntas de §15.7. Nenhuma funcionalidade nova de
+análise entrou: o piloto decide quais vêm depois. Roteiros: `docs/IMPLANTACAO.md` e
+`docs/PILOTO.md`.
+
+### 16.1 Primeiro acesso
+
+Até a Etapa 7, empresa e contas só podiam ser criadas pela API ou pela demonstração. Um
+usuário novo via uma tela vazia.
+
+- **Sem empresa:** a tela inicial vira o cadastro da empresa (nome, segmento, porte; o fuso
+  vem do navegador). As categorias padrão são criadas em seguida.
+- **Contas e saldos** (nova tela): a API rejeita lançamentos anteriores à data do saldo
+  inicial (§11), então a data do saldo decide o que a pessoa consegue lançar. A tela torna
+  isso uma escolha explícita: **"Começar hoje"** (saldo de hoje) ou **"Lançar o passado"**
+  (saldo de uma data anterior, por padrão o 1º dia do mês passado). Saldo negativo é aceito
+  (conta no limite). Edição, desativação e reativação ficam para administradores.
+- **Primeiros passos** no painel: contas → movimento → metas, cada passo com o motivo e o
+  link. Um passo só conta como feito pelo dado real (há conta ativa; há lançamento e a
+  qualidade dos dados não acusa falta de histórico; nenhuma meta faltando). Some quando os
+  três estão feitos. O painel esconde a projeção enquanto não há lançamento, em vez de
+  mostrar um gráfico vazio.
+- **Sem metas, sem falso "tudo bem":** antes, uma empresa sem parâmetros via "nenhum alerta
+  disparado". Agora as sugestões dizem que nada foi sugerido **e** o que ainda não foi
+  avaliado ("Meta não definida: reserva mínima de caixa"), com o nome da tela, não o do
+  campo.
+- **Minha conta:** troca de senha. A API encerra todas as sessões; a tela leva ao login com
+  o aviso "Senha alterada" e, depois de entrar, ao início (não de volta a Minha conta).
+
+### 16.2 Linha de comando
+
+| Comando | Para quê |
+|---|---|
+| `create-user` | Conta de um dono de negócio (não administrador). Ele mesmo cadastra a empresa e vira o dono |
+| `reset-password` | Senha esquecida ou conta bloqueada: nova senha, desbloqueio, todas as sessões encerradas, registro na auditoria. Sem e-mail no piloto, é o caminho de recuperação |
+| `pilot-report` | Por empresa e numa janela (padrão 28 dias): dias com acesso, dias com registros, último lançamento, erro médio da projeção em 30 dias (backtesting) e saldo, decisões sobre sugestões e os motivos de "não se aplica" com o título da sugestão. Texto ou `--csv` |
+
+`pilot-report` só lê o banco e reaproveita o cálculo da projeção (§13). "Dias com acesso"
+vem das renovações de sessão (`refresh_tokens`), que já existiam: medir uso não exigiu
+tabela nova nem rastreamento no navegador.
+
+### 16.3 Implantação
+
+| Decisão | Motivo |
+|---|---|
+| Uma VPS com Docker Compose | 2 ou 3 negócios não justificam orquestrador nem serviço gerenciado. Tudo descrito em um arquivo, reproduzível em qualquer servidor com Docker |
+| Caddy na frente | HTTPS automático (Let's Encrypt) e renovação sem cron; serve a interface e repassa `/api`, mantendo a mesma origem (§15.2) |
+| Migração como serviço de uma execução | A API só sobe depois de `alembic upgrade head` terminar com sucesso; ninguém precisa lembrar de migrar |
+| `requirements.lock` | Versões exatas na imagem; o `pyproject.toml` continua com faixas para desenvolvimento. Atualizar o lock é um passo deliberado |
+| Backup com `pg_dump` diário, 14 dias | Simples e restaurável com um comando. Cópia fora do servidor fica a cargo da operação (documentada) |
+| Cabeçalhos de segurança no Caddy | CSP sem scripts externos nem inline, HSTS, `frame-ancestors 'none'`, `nosniff`. A interface não carrega nada de terceiros, então a CSP restrita não quebrou nada (conferido no navegador) |
+
+A API em produção roda como usuário sem privilégios, sem porta exposta, com 2 processos.
+As travas da Etapa 2 continuam valendo: a API não sobe com a senha padrão do banco, chave
+JWT de exemplo ou cookie sem `Secure`; `seed-demo` é recusado; `/docs` fica desligado.
+
+### 16.4 Verificação
+
+- **Backend:** testes da CLI (`create-user`, `reset-password` com sessões revogadas e
+  desbloqueio, e-mail inexistente, senha fraca) e do relatório (janela, empresa sem dono,
+  decisões, motivos, texto, CSV, argumentos inválidos). Os do relatório e do
+  `reset-password` foram conferidos quebrando o código de propósito.
+- **Interface:** regras dos Primeiros passos (inclusive a regressão "sem lançamento não
+  conta como movimento registrado"), leitura de valor negativo e data padrão do saldo.
+- **Ponta a ponta (`primeiro-acesso`):** usuário novo → empresa → conta com saldo → painel
+  "1 de 3" → lançamento (saldo sobe exatamente o valor) → metas ("2 de 3") → troca de senha
+  → aviso → entra com a senha nova. Roda na CI.
+- **Pilha de produção montada localmente** (mesmas imagens e `compose.yml`, certificado
+  local do Caddy no lugar do Let's Encrypt): HTTP redireciona para HTTPS; cabeçalhos
+  presentes; cookie `Secure`, `HttpOnly`, `SameSite=Strict`; o teste `primeiro-acesso`
+  passou contra ela; painel com projeção sem violações de CSP; `seed-demo` recusado;
+  backup gerado, dados apagados e **restaurados** pelo comando documentado (318 de 318
+  lançamentos de volta). O certificado real do Let's Encrypt só pode ser conferido no
+  servidor, com o domínio apontado.
+
+### 16.5 Riscos e limites conhecidos
+
+- **Um servidor só.** Se ele cair, o sistema cai; o backup diário limita a perda a um dia,
+  e só se houver cópia fora dele. Aceitável para o piloto, não para venda.
+- **Sem e-mail:** recuperação de senha depende de um administrador com acesso ao servidor.
+- **"Lançar o passado" pesa no primeiro dia.** Sem importação de extrato, digitar 2 meses
+  pode desanimar. O piloto vai dizer se a importação é a próxima prioridade.
+- **Métricas de uso são indiretas** (abertura do app, data de criação dos registros); o
+  roteiro do piloto complementa com conversas.
+- **Critérios de sucesso do piloto são hipóteses** (`docs/PILOTO.md` §4), a fixar antes de
+  começar.
+
+### 16.6 Próximo passo
+
+Rodar o piloto (`docs/PILOTO.md`). O que vem depois sai dos números e dos motivos de
+descarte, não deste documento.

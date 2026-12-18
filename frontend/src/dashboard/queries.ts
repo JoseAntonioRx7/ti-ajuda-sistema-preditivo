@@ -31,6 +31,22 @@ export function useProjection(horizon: 30 | 60 | 90) {
   });
 }
 
+/** Há pelo menos um lançamento? (Uma linha só: o total vem na resposta paginada.) */
+export function useHasTransactions() {
+  const { companyId } = useCompany();
+  return useQuery({
+    queryKey: ["has-transactions", companyId],
+    queryFn: async () => {
+      const page = await unwrap(
+        api.GET("/api/v1/companies/{company_id}/transactions", {
+          params: { path: { company_id: companyId }, query: { limit: 1 } },
+        }),
+      );
+      return page.total > 0;
+    },
+  });
+}
+
 export function useCurrentAdvice() {
   const { companyId } = useCompany();
   return useQuery({

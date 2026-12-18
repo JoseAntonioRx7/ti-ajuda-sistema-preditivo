@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import type { Schemas } from "../api/client";
 import { useCompany } from "../companies/CompanyContext";
+import { plural } from "../lib/format";
 import { Badge, Button, Dialog, Notice, TextField, type Tone } from "../ui";
 import { IconCheck } from "../ui/icons";
 import { matchRecommendation, useDecide, useTodayDiagnosis, type Decision } from "./queries";
@@ -110,7 +111,30 @@ function SuggestionCard({ suggestion, index }: { suggestion: Suggestion; index: 
   );
 }
 
-export function Suggestions({ items }: { items: Suggestion[] }) {
+export function Suggestions({ items, notEvaluated }: { items: Suggestion[]; notEvaluated: string[] }) {
+  if (items.length === 0 && notEvaluated.length > 0) {
+    // Sem sugestão porque faltam dados ou metas: não é "tudo certo", e a tela não diz que é.
+    const reasons = [...new Set(notEvaluated)];
+    return (
+      <div className={s.allClear}>
+        <div>
+          <strong>Nenhuma sugestão por enquanto</strong>
+          <p>
+            {plural(reasons.length, "ponto ainda não pôde ser avaliado", "pontos ainda não puderam ser avaliados")}{" "}
+            por falta de movimento lançado ou de metas.
+          </p>
+          <details className={s.notEvaluated}>
+            <summary>Ver o que falta</summary>
+            <ul>
+              {reasons.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          </details>
+        </div>
+      </div>
+    );
+  }
   if (items.length === 0) {
     return (
       <div className={s.allClear}>
@@ -119,7 +143,7 @@ export function Suggestions({ items }: { items: Suggestion[] }) {
         </span>
         <div>
           <strong>Nenhuma sugestão agora</strong>
-          <p>Com os parâmetros definidos, nenhum alerta foi disparado pelos seus números.</p>
+          <p>Todos os pontos foram avaliados com os seus números e metas, e nenhum alerta foi disparado.</p>
         </div>
       </div>
     );

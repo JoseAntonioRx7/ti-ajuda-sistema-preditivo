@@ -1,12 +1,13 @@
 import { lazy, Suspense, useState } from "react";
-import { Link } from "react-router";
 
 import type { Schemas } from "../api/client";
 import { useCompany } from "../companies/CompanyContext";
 import { brl, date, decimal, isNegative, longDate, pct, plural } from "../lib/format";
 import { Badge, Card, Notice, Segmented, Skeleton } from "../ui";
 import { PageHeader } from "../ui/PageHeader";
-import { useCurrentAdvice, useProjection, useSummary } from "./queries";
+import { useAccounts } from "../finance/queries";
+import { Onboarding, onboardingSteps } from "./Onboarding";
+import { useCurrentAdvice, useHasTransactions, useProjection, useSummary } from "./queries";
 import { Suggestions } from "./Suggestions";
 import s from "./dashboard.module.css";
 
@@ -21,12 +22,6 @@ type Indicator = Schemas["IndicatorRead"];
 function indicator(list: Indicator[] | undefined, code: string): Indicator | undefined {
   return list?.find((i) => i.code === code);
 }
-
-const PARAMETER_LABEL: Record<string, string> = {
-  min_cash_reserve_days: "reserva mínima de caixa",
-  target_operating_margin: "margem desejada",
-  max_debt_service_ratio: "limite para parcelas de dívida",
-};
 
 function Stat({
   label,
@@ -198,13 +193,10 @@ function Advice() {
       {advice.isError && <Notice tone="critical">{advice.error.message}</Notice>}
       {advice.data && (
         <>
-          <Suggestions items={advice.data.suggestions} />
-          {advice.data.missing_parameters.length > 0 && (
-            <Notice tone="info">
-              Para avaliar também {advice.data.missing_parameters.map((p) => PARAMETER_LABEL[p] ?? p).join(", ")},{" "}
-              <Link to="parametros">defina os parâmetros da empresa</Link>.
-            </Notice>
-          )}
+          <Suggestions
+            items={advice.data.suggestions}
+            notEvaluated={advice.data.not_evaluated.map((item) => item.reason)}
+          />
           {advice.data.quality
             .filter((q) => q.severity !== "info")
             .map((q) => (
@@ -220,13 +212,36 @@ function Advice() {
 
 export function DashboardPage() {
   const { company, today } = useCompany();
+  const accounts = useAccounts();
+  const summary = useSummary();
+  const advice = useCurrentAdvice();
+  const hasTransactions = useHasTransactions();
+
+  const ready = accounts.data && summary.data && advice.data && hasTransactions.data !== undefined;
+  const steps = ready
+    ? onboardingSteps({
+        activeAccounts: accounts.data.filter((a) => a.is_active).length,
+        hasTransactions: hasTransactions.data,
+        quality: summary.data.quality,
+        missingParameters: advice.data.missing_parameters,
+      })
+    : [];
+  const hasAccounts = steps.length > 0 && steps[0]!.done;
+
   return (
     <>
       <PageHeader title={company.name} subtitle={longDate(today)} />
       <div className={s.grid}>
-        <Overview />
-        <Projection />
-        <Advice />
+        {steps.some((step) => !step.done) && <Onboarding steps={steps} />}
+        {/* Sem nenhuma conta não há saldo, projeção nem sugestão: só os passos. */}
+        {(!ready || hasAccounts) && (
+          <>
+            <Overview />
+            {/* Projeção sem nenhum lançamento seria uma linha reta inventada. */}
+            {hasTransactions.data !== false && <Projection />}
+            <Advice />
+          </>
+        )}
       </div>
     </>
   );

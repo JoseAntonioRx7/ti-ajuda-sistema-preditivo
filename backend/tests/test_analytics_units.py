@@ -208,6 +208,13 @@ def test_blocked_indicator_is_reported_not_silently_skipped() -> None:
     assert "Dias de caixa" in skipped["cash_reserve_below_target"]
 
 
+def test_missing_parameter_reason_uses_the_screen_name_not_the_field() -> None:
+    report = evaluate(summarize(_period(FLOWS), _position()), ParameterValues())
+    reasons = {n.reason for n in report.not_evaluated}
+    assert "Meta não definida: reserva mínima de caixa." in reasons
+    assert not any("_" in reason for reason in reasons)
+
+
 def test_withdrawals_alert_ignores_pro_labore() -> None:
     # Pró-labore é custo operacional (fixo); só retirada conta como "sócios".
     flows = replace(FLOWS, owner_outflows=D("4000.00"))  # resultado operacional = 3.900

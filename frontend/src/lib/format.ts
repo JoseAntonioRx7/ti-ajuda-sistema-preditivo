@@ -108,8 +108,11 @@ export function addDays(iso: string, days: number): string {
  * Lê um valor digitado ("1.234,56", "1234,5", "R$ 80") e devolve o texto que a API
  * espera ("1234.56"), ou null se não for um valor válido com até 2 casas.
  */
-export function parseMoney(input: string): string | null {
+export function parseMoney(input: string, options: { allowNegative?: boolean } = {}): string | null {
   let text = input.replace(/R\$|\s/g, "");
+  // Saldo inicial pode ser negativo (cheque especial); valores de lançamento, não.
+  const negative = options.allowNegative === true && /^[-−]/.test(text);
+  if (negative) text = text.slice(1);
   if (!text) return null;
   if (text.includes(",")) {
     text = text.replace(/\./g, "").replace(",", ".");
@@ -118,5 +121,6 @@ export function parseMoney(input: string): string | null {
   }
   if (!/^\d+(\.\d{1,2})?$/.test(text)) return null;
   const [int = "0", frac = ""] = text.split(".");
-  return `${BigInt(int).toString()}.${frac.padEnd(2, "0")}`;
+  const value = `${BigInt(int).toString()}.${frac.padEnd(2, "0")}`;
+  return negative && value !== "0.00" ? `-${value}` : value;
 }

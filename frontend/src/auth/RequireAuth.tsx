@@ -17,7 +17,9 @@ export function RequireAuth({ children }: { children: ReactNode }) {
     );
   }
   if (state.status === "anonymous") {
-    return <Navigate to="/entrar" replace state={{ from: location.pathname }} />;
+    // Depois de trocar a senha, volta para o início, não para o formulário de senha.
+    const from = state.notice === "password_changed" ? "/" : location.pathname;
+    return <Navigate to="/entrar" replace state={{ from }} />;
   }
   return <>{children}</>;
 }

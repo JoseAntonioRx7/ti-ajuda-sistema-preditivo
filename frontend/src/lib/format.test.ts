@@ -47,4 +47,18 @@ describe("parseMoney", () => {
   it.each(["", "abc", "1,234,5", "12,345", "-10", "1.2.3"])("recusa %s", (input) => {
     expect(parseMoney(input)).toBeNull();
   });
+
+  it.each([
+    ["-1.500,00", "-1500.00"],
+    ["−80", "-80.00"],
+    ["R$ -12,5", "-12.50"],
+    ["-0", "0.00"],
+    ["250", "250.00"],
+  ])("com negativos permitidos: %s -> %s", (input, expected) => {
+    expect(parseMoney(input, { allowNegative: true })).toBe(expected);
+  });
+
+  it.each(["-", "--10", "-abc"])("com negativos permitidos, recusa %s", (input) => {
+    expect(parseMoney(input, { allowNegative: true })).toBeNull();
+  });
 });

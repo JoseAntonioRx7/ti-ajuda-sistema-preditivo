@@ -3,14 +3,17 @@
 Plataforma de inteligência empresarial para microempreendedores e pequenos negócios.
 Uma iniciativa da **TIentrega**.
 
-> **Estado atual: Etapa 7 concluída**: fundação, autenticação, empresas, módulo
-> financeiro, indicadores (com qualidade dos dados, parâmetros e alertas), projeção de
-> caixa de até 90 dias, sugestões calculadas com registro das decisões e a **interface
-> web** (painel, lançamentos, contas a pagar e a receber, parâmetros). Plano e decisões em
-> [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
+> **Estado atual: Etapa 8 concluída — pronto para o piloto interno.** Fundação,
+> autenticação, empresas, módulo financeiro, indicadores (com qualidade dos dados,
+> parâmetros e alertas), projeção de caixa de até 90 dias, sugestões calculadas com
+> registro das decisões, a **interface web** e o necessário para o piloto: primeiro
+> acesso pela tela, implantação com HTTPS e backup, e o relatório do piloto. Plano e
+> decisões em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md).
 >
 > **Fase atual: uso interno da TIentrega.** O cadastro aberto está desligado; contas são
-> criadas por administradores da plataforma.
+> criadas por administradores da plataforma. Colocar no ar:
+> [`docs/IMPLANTACAO.md`](docs/IMPLANTACAO.md). Conduzir o piloto:
+> [`docs/PILOTO.md`](docs/PILOTO.md).
 
 ## Requisitos
 
@@ -55,8 +58,8 @@ npm run dev        # http://localhost:5173
 ```
 
 O Vite repassa `/api` para a API (`TIAJUDA_API_URL` muda o endereço). Navegador e API
-ficam na mesma origem, então o cookie de renovação funciona sem CORS. Em produção, sirva
-`frontend/dist` (gerado por `npm run build`) e a API no mesmo domínio.
+ficam na mesma origem, então o cookie de renovação funciona sem CORS. Em produção, use
+`deploy/` (ver [`docs/IMPLANTACAO.md`](docs/IMPLANTACAO.md)).
 
 ### Empresa de demonstração
 
@@ -99,13 +102,18 @@ npm test           # testes de unidade (Vitest)
 npm run build      # build de produção
 ```
 
-Teste de ponta a ponta (Playwright, contra a API de verdade): entra, registra uma
-entrada, confere o saldo do painel e exclui o lançamento. Precisa da API rodando e de um
-usuário com a empresa de demonstração:
+Testes de ponta a ponta (Playwright, contra a API de verdade):
+
+- **fluxo principal:** entra, registra uma entrada, confere o saldo do painel e exclui o
+  lançamento. Precisa de um usuário com a empresa de demonstração.
+- **primeiro acesso:** um usuário novo cadastra a empresa, a conta, um lançamento e as
+  metas, troca a senha e entra de novo. Precisa de um usuário recém-criado
+  (`create-user`) com a mesma senha; cada execução consome um (a senha muda).
 
 ```bash
 cd frontend
 export TIAJUDA_E2E_EMAIL=demo@tientrega.com.br
+export TIAJUDA_E2E_NEW_EMAIL=novo@tientrega.com.br
 read -rs TIAJUDA_E2E_PASSWORD && export TIAJUDA_E2E_PASSWORD
 npm run e2e -- --trace off
 ```
@@ -142,6 +150,31 @@ alembic downgrade -1
 
 O teste `test_models_and_migrations_are_in_sync` falha se um model for alterado sem a
 migração correspondente.
+
+## Etapa 8 — o que foi entregue
+
+O que faltava para um negócio real usar o sistema sem a TIentrega ao lado:
+
+- **Primeiro acesso pela tela:** cadastro da empresa (com as categorias padrão), tela
+  **Contas e saldos** ("começar hoje" ou "lançar o passado", saldo negativo aceito) e um
+  bloco **Primeiros passos** no painel (contas → movimento → metas) que some quando tudo
+  está feito. Sem metas, as sugestões dizem o que ainda não foi avaliado, em vez de "nenhum
+  alerta".
+- **Minha conta:** troca de senha (encerra todas as sessões).
+- **Linha de comando:** `create-user` (dono de um negócio), `reset-password` (senha
+  esquecida ou conta bloqueada) e `pilot-report` (uso, erro da projeção e decisões por
+  empresa, em texto ou CSV).
+- **Implantação** em `deploy/`: Docker Compose com Caddy (HTTPS automático, cabeçalhos de
+  segurança), API, migrações automáticas, PostgreSQL e backup diário. Testada de ponta a
+  ponta numa cópia local, inclusive a restauração de um backup.
+
+```bash
+python -m app.cli create-user --email dono@negocio.com.br --name "Nome do Dono"
+python -m app.cli reset-password --email dono@negocio.com.br
+python -m app.cli pilot-report --days 7 [--csv]
+```
+
+Detalhes e decisões em `docs/ARQUITETURA.md` §16.
 
 ## Etapa 7 — o que foi entregue
 
