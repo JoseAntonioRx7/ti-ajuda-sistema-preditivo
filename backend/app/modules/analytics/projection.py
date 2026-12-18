@@ -147,10 +147,6 @@ def _cents(value: Decimal) -> Decimal:
     return value.quantize(_CENTS, ROUND_HALF_UP)
 
 
-def _br(day: date) -> str:
-    return day.strftime("%d/%m/%Y")
-
-
 # --- Média dos fluxos não agendados e backtesting -------------------------------------
 
 

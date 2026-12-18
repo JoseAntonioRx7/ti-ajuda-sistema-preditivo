@@ -12,13 +12,15 @@ com o motivo, em vez de sumir em silêncio.
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 
 from app.modules.analytics.catalog import Code
 from app.modules.analytics.indicators import Indicator, Status, Summary
 from app.modules.analytics.projection import URGENT_DAYS, Projection
+from app.modules.analytics.text import brl as _brl
+from app.modules.analytics.text import day as _br
+from app.modules.analytics.text import pct as _pct
 
 _CENTS = Decimal("0.01")
 
@@ -57,19 +59,6 @@ class AlertReport:
     not_evaluated: list[NotEvaluated]
     missing_parameters: list[str]
     projection: Projection | None = None
-
-
-def _brl(value: Decimal) -> str:
-    text = f"{value.quantize(_CENTS):,.2f}"
-    return "R$ " + text.replace(",", "_").replace(".", ",").replace("_", ".")
-
-
-def _br(day: date) -> str:
-    return day.strftime("%d/%m/%Y")
-
-
-def _pct(ratio: Decimal) -> str:
-    return f"{(ratio * 100).quantize(Decimal('0.1'))}%".replace(".", ",")
 
 
 class _Evaluator:

@@ -1,6 +1,6 @@
 # TIajuda — Arquitetura, modelo de dados e plano de implementação
 
-> Documento vivo. Versão 0.5 — Etapas 1 (Fundação), 2 (Autenticação, empresas e permissões), 3 (Módulo financeiro), 4 (Indicadores, qualidade dos dados e alertas) e 5 (Projeção de caixa).
+> Documento vivo. Versão 0.6 — Etapas 1 (Fundação), 2 (Autenticação, empresas e permissões), 3 (Módulo financeiro), 4 (Indicadores, qualidade dos dados e alertas), 5 (Projeção de caixa) e 6 (Diagnóstico e sugestões).
 > Projeto: TIajuda — uma iniciativa da TIentrega.
 
 ---
@@ -343,6 +343,11 @@ tiajuda/
     │       │   ├── catalog.py             # nome, fórmula e limitação de cada indicador
     │       │   ├── indicators.py · quality.py · alerts.py  # cálculos puros
     │       │   ├── projection.py          # projeção de caixa e backtesting (Etapa 5, puro)
+    │       │   ├── text.py                # R$, datas e % nas mensagens
+    │       │   └── service.py · schemas.py · router.py
+    │       ├── advisor/                   # Etapa 6 (lê analytics; analytics não lê daqui)
+    │       │   ├── rules.py               # sugestões calculadas a partir dos alertas (puro)
+    │       │   ├── models.py              # diagnóstico gravado e decisão sobre cada sugestão
     │       │   └── service.py · schemas.py · router.py
     │       └── audit/
     └── tests/
@@ -382,7 +387,7 @@ Módulos futuros (`predictive_engine`, `recommendations`, `ai`, `reports`) entra
 | 6+ | pandas, numpy | séries temporais. **Não entraram nas Etapas 4 e 5:** as agregações são `GROUP BY` no PostgreSQL e a aritmética é `Decimal`; pandas converteria dinheiro para float sem ganho para somas por grupo |
 | 6+ | statsmodels | suavização exponencial com sazonalidade. **Não entrou na Etapa 5:** exige pelo menos dois anos de histórico mensal, e o piloto interno começa com meses. Ver §13.1 |
 | 5+ | scikit-learn | só se um modelo de ML superar os baselines no backtesting |
-| 6 | SDK do provedor de LLM | atrás de um adaptador `LLMProvider` |
+| depois do piloto | SDK do provedor de LLM | atrás de um adaptador `LLMProvider`. **Adiado na Etapa 6:** ver §14.1 |
 | 7 | React, TypeScript, Vite, Recharts, TanStack Query | frontend |
 
 ---
@@ -404,6 +409,7 @@ Módulos futuros (`predictive_engine`, `recommendations`, `ai`, `reports`) entra
 | 12 | Projeção sem sazonalidade (dezembro forte, janeiro fraco) | Saldo projetado errado em meses atípicos | Horizonte máximo de 90 dias; margem de erro medida no histórico (o viés aparece em `mean_error`); modelo sazonal quando houver 2 anos de dados |
 | 13 | Conta lançada direto e também agendada (aluguel) | Valor contado duas vezes na projeção | Aviso `possible_double_counting` com o nome das categorias |
 | 11 | Natureza da categoria (operacional, dívida, sócios, investimento) depende do usuário | Empréstimo lançado em "Vendas" volta a inflar o faturamento | Categorias sugeridas já vêm classificadas; a interface (Etapa 7) deve mostrar a natureza ao escolher a categoria |
+| 14 | Sugestão lida como ordem, ou regra simples demais para o caso | Decisão ruim atribuída ao sistema | Sugestões são **opções com o tamanho de cada uma**, com premissas em texto e números em `figures`. O motivo do descarte (`status_note`) mostra quais regras precisam melhorar |
 
 ---
 
@@ -786,12 +792,79 @@ Implementada na §13, com os ajustes descritos em §13.1. Texto original:
 
 **Isolamento:** a suíte automática cobre 48 rotas `{company_id}`. O teste de agregação entre empresas também confere a projeção, e a mutação que remove o filtro por empresa dos títulos foi detectada.
 
-### 13.5 Próxima etapa (6): diagnóstico e sugestões
+### 13.5 Proposta original da Etapa 6
 
-Proposta, a validar antes de implementar:
+O que foi proposto ao fim da Etapa 5 (o que mudou está em §14.1):
 
 1. **Diagnóstico por regras sobre a evidência que já existe:** indicadores, alertas e projeção, sempre com o `evidence` de cada alerta. Cada sugestão é **calculada**, não inventada. Exemplos:
    - "para recompor a reserva de 30 dias faltam R$ X: a meta de vendas sobe para R$ Y/mês, ou adie a conta Z de DD/MM";
    - "as retiradas superaram o resultado em R$ X; mantendo o ritmo, o saldo fica negativo em DD/MM".
 2. **Gravação do diagnóstico** (`FinancialDiagnosis`, `Recommendation`): a evidência daquele momento fica gravada junto, para rastrear o que foi sugerido e com base em quê (§12.6).
 3. **LLM só para redação**, atrás de um adaptador `LLMProvider` e com consentimento por empresa (risco 5). O modelo recebe apenas os agregados e a sugestão já calculada, nunca nomes de clientes ou fornecedores, e reescreve em linguagem simples. Se o LLM falhar, a sugestão em texto padrão continua disponível.
+
+---
+
+## 14. Etapa 6 — Diagnóstico e sugestões
+
+**Status:** ✅ concluída. Resultado das verificações:
+- 391 testes passando contra PostgreSQL 16; `ruff` e `mypy --strict` sem erros.
+- Números dos testes conferidos à mão (cálculo de cada sugestão no próprio teste).
+- Teste de mutação: 8 regras quebradas de propósito (prazo da reserva, ordem e filtro das contas a renegociar, fórmula da margem, prioridade, limite de retiradas, data-limite da falta de caixa, auditoria repetida), todas detectadas.
+- Testes de API com `TestClient` e banco real. Desta vez a API não foi testada no ar (uvicorn): as rotas novas só combinam serviços já testados assim nas Etapas 4 e 5.
+
+### 14.1 O que mudou em relação à proposta (§13.5)
+
+| Proposta | Decisão | Motivo |
+|---|---|---|
+| Sugestões calculadas a partir da evidência | ✅ Feito | Cada alerta tem uma regra em `advisor/rules.py`; um teste garante que nenhum alerta fica sem regra |
+| Gravar diagnóstico e sugestões com a evidência | ✅ Feito | `financial_diagnoses.snapshot` guarda indicadores, parâmetros, alertas, qualidade e projeção daquele momento |
+| LLM para reescrever o texto | **Adiado** | Exige chave de API, custo por chamada e consentimento por empresa, e não muda o conteúdo: os números e as opções já vêm calculados. Os textos-padrão foram escritos em linguagem simples. Volta a ser avaliado com o retorno do piloto: se as pessoas não entenderem as sugestões, o LLM entra atrás do adaptador `LLMProvider` (risco 5) |
+
+### 14.2 Como uma sugestão é montada
+
+Cada sugestão tem: `message` (o que acontece e o tamanho do problema), `actions` (**opções**, cada uma com o valor calculado) e `figures` (os números usados, para conferência). O sistema mostra o tamanho de cada caminho; quem conhece o negócio escolhe.
+
+| Alerta | Sugestão | Conta |
+|---|---|---|
+| `negative_cash_balance`, `projected_negative_balance` | Cobrir a falta de caixa | Falta = saldo negativo (hoje) ou pior saldo projetado. Opções: cobrar os vencidos; renegociar o prazo das maiores contas a pagar que vencem até o pior dia (fornecedores antes de parcelas de dívida, no máximo 3, até cobrir a falta); entradas extras até o primeiro dia negativo |
+| `cash_reserve_below_target`, `projected_below_reserve` | Recompor a reserva | Falta ÷ 3 meses; ou vender (falta ÷ 3) ÷ margem de contribuição a mais por mês; ou reduzir as retiradas |
+| `operating_loss` | Voltar a empatar | Déficit mensal ÷ margem de contribuição = vendas a mais por mês; ou cortar o déficit em despesas. Sem vendas ou com margem de contribuição negativa, não sugere "vender mais" |
+| `margin_below_target` | Alcançar a margem desejada | Corte = (meta − margem) × entradas do mês. Volume = custos que não variam com a venda ÷ (margem de contribuição − meta), só se a margem de contribuição for maior que a meta |
+| `debt_service_above_limit` | Aliviar as parcelas | Excesso = (peso das parcelas − limite) × entradas do mês; ou entradas necessárias = parcelas ÷ limite |
+| `withdrawals_exceed_result` | Ajustar as retiradas | Limite = resultado médio mensal (zero se negativo) |
+| `overdue_receivables`, `overdue_payables` | Cobrar / regularizar | Quantidade e valor; lembra de registrar o que já foi pago |
+
+Prioridade: **alta** para alertas críticos (falta de dinheiro hoje ou em até 30 dias), **baixa** para contas a pagar vencidas (organização dos registros), **média** para o resto.
+
+### 14.3 Gravação e decisão
+
+- `GET /diagnoses/current` calcula as sugestões **sem gravar**: é o que a tela inicial vai mostrar.
+- `POST /diagnoses` grava o diagnóstico (member+). Indicadores e alertas continuam sendo recalculados a cada consulta (§12.6); o diagnóstico é o registro do que foi sugerido e com base em quê.
+- Cada sugestão gravada tem `status`: `open`, `accepted`, `dismissed`, `done`, e uma nota. O motivo de um descarte é o retorno mais útil do piloto: mostra qual regra não serve para qual tipo de negócio.
+- A mudança de decisão é auditada; repetir a mesma decisão não gera registro.
+
+### 14.4 Endpoints (prefixo `/api/v1/companies/{company_id}/diagnoses`)
+
+| Método e rota | Papel | O que faz |
+|---|---|---|
+| `GET /current` | viewer+ | Sugestões de agora, sem gravar, com premissas e qualidade dos dados |
+| `POST ""` | member+ | Grava o diagnóstico de agora |
+| `GET ""?limit=` | viewer+ | Diagnósticos gravados (mais recentes primeiro), com totais por prioridade e em aberto |
+| `GET /{diagnosis_id}` | viewer+ | Diagnóstico completo com a evidência |
+| `PATCH /{diagnosis_id}/recommendations/{id}` | member+ | Registra a decisão sobre a sugestão |
+
+**Isolamento:** as tabelas novas usam FK composta `(company_id, diagnosis_id)`; a suíte automática passou a cobrir 53 rotas `{company_id}`, e há teste específico de acesso cruzado entre empresas.
+
+### 14.5 Próxima etapa (7): interface
+
+O backend já responde às perguntas do MVP. Falta a tela, que é o que o piloto interno precisa para ser usado de verdade. Proposta:
+
+- **Stack:** React + TypeScript + Vite, TanStack Query (cache e estados de carregamento das chamadas à API) e Recharts (gráficos). Sem biblioteca de componentes pesada: o painel tem poucas telas, e um design system próprio e pequeno mantém a identidade.
+- **Telas, em ordem de valor:**
+  1. Entrar e escolher a empresa;
+  2. **Painel:** saldo de hoje, dias de caixa, gráfico da projeção de 90 dias com a margem de erro, alertas e sugestões (com aceitar, descartar e feito);
+  3. Lançamentos: lista e novo lançamento (a categoria mostra a natureza: operacional, dívida, sócios, investimento — risco 11);
+  4. Contas a pagar e a receber: lista, nova conta e "marcar como paga/recebida";
+  5. Parâmetros da empresa (reserva, margem, limite de dívidas).
+- **Fora da Etapa 7:** cadastro de dívidas com parcelas, importação de extrato, gestão de usuários pela tela (seguem pela API ou pela linha de comando).
+- **Verificação:** testes de componente nas regras de tela e um teste de ponta a ponta (Playwright) do fluxo "entrar → lançar → ver o painel mudar".

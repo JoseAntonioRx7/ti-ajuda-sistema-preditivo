@@ -120,7 +120,7 @@ def summary(session: Session, ctx: CompanyContext, start: date | None, end: date
     )
 
 
-def _parameter_values(session: Session, ctx: CompanyContext) -> ParameterValues:
+def parameter_values(session: Session, ctx: CompanyContext) -> ParameterValues:
     params = get_parameters(session, ctx)
     if params is None:
         return ParameterValues()
@@ -133,7 +133,7 @@ def _parameter_values(session: Session, ctx: CompanyContext) -> ParameterValues:
 
 def alert_report(session: Session, ctx: CompanyContext) -> AlertReport:
     """Alertas de hoje (últimos 90 dias) e da projeção dos próximos 90 dias."""
-    params = _parameter_values(session, ctx)
+    params = parameter_values(session, ctx)
     current = summary(session, ctx, None, None)
     ahead = _project(session, ctx, current, params, horizon=90)
     return evaluate(current, params, ahead)
@@ -147,7 +147,7 @@ def projection(session: Session, ctx: CompanyContext, horizon: int) -> Projectio
         allowed = ", ".join(str(h) for h in HORIZONS)
         raise BusinessRuleError(f"O horizonte da projeção deve ser de {allowed} dias.")
     current = summary(session, ctx, None, None)
-    return _project(session, ctx, current, _parameter_values(session, ctx), horizon)
+    return _project(session, ctx, current, parameter_values(session, ctx), horizon)
 
 
 def _project(

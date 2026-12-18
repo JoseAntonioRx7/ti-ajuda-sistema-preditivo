@@ -320,6 +320,46 @@ def open_titles(session: Session, model: TitleModel, company_id: uuid.UUID) -> l
     ]
 
 
+@dataclass(frozen=True)
+class OpenPayable:
+    """Conta a pagar em aberto, com o que falta pagar: candidata a renegociar o prazo."""
+
+    id: uuid.UUID
+    description: str
+    counterparty: str | None
+    due_on: date
+    remaining: Decimal
+    installment: bool  # parcela de dívida: o prazo se renegocia com o credor
+
+
+def open_payables(session: Session, company_id: uuid.UUID, until: date) -> list[OpenPayable]:
+    """Contas a pagar em aberto que vencem até `until` (inclui as vencidas)."""
+    paid = _paid(AccountPayable, company_id)
+    remaining = AccountPayable.amount - func.coalesce(paid.c.paid, 0)
+    rows = session.execute(
+        select(
+            AccountPayable.id,
+            AccountPayable.description,
+            AccountPayable.counterparty,
+            AccountPayable.due_on,
+            remaining,
+            AccountPayable.debt_id,
+        )
+        .outerjoin(paid, paid.c.title_id == AccountPayable.id)
+        .where(
+            AccountPayable.company_id == company_id,
+            AccountPayable.status.in_(OPEN_STATUSES),
+            AccountPayable.due_on <= until,
+        )
+        .order_by(AccountPayable.due_on, AccountPayable.id)
+    ).all()
+    return [
+        OpenPayable(id_, description, counterparty, due_on, amount, debt_id is not None)
+        for id_, description, counterparty, due_on, amount, debt_id in rows
+        if amount > 0
+    ]
+
+
 def unscheduled_flows(
     session: Session, company_id: uuid.UUID, start: date, end: date
 ) -> list[DailyFlow]:
